@@ -1,35 +1,51 @@
 import React from 'react';
-import { useWishlist } from '../context/WishlistContext';
-import ProductGrid from '../components/product/ProductGrid';
-import Breadcrumbs from '../components/layout/Breadcrumbs';
-import EmptyState from '../components/common/EmptyState';
+import { Link } from 'react-router-dom';
 import { Heart } from 'lucide-react';
+import { useWishlist } from '../context/WishlistContext';
+import { useAuth } from '../context/AuthContext';
+import { usePageTitle } from '../hooks/useCategories';
+import Breadcrumbs from '../components/layout/Breadcrumbs';
+import ProductCard from '../components/product/ProductCard';
+import { EmptyState } from '../components/ui';
 
 const Wishlist = () => {
-  const { wishlistItems } = useWishlist();
-
-  if (!wishlistItems || wishlistItems.length === 0) {
-    return (
-      <div className="container" style={{ paddingBottom: '4rem' }}>
-        <Breadcrumbs items={[{ label: 'My Wishlist' }]} />
-        <EmptyState title="Your Wishlist is Empty" message="Save your favorite Himalayan teas and Ayurvedic supplements to view them here." actionText="Explore Products" actionLink="/shop" />
-      </div>
-    );
-  }
+  usePageTitle('Wishlist');
+  const { wishlistItems = [] } = useWishlist();
+  const { isAuthenticated } = useAuth();
+  const items = wishlistItems.filter((p) => p && (p._id || p.id) && p.name);
 
   return (
-    <div className="container" style={{ paddingBottom: '4rem' }}>
-      <Breadcrumbs items={[{ label: 'My Wishlist' }]} />
-
-      <div className="glass-card" style={{ padding: '1.5rem', borderRadius: '20px', marginBottom: '2rem', backgroundColor: '#ffffff', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-        <Heart size={24} color="#e63946" fill="#e63946" />
-        <div>
-          <h1 style={{ fontSize: '1.8rem', color: '#1b4332' }}>My Wishlist ({wishlistItems.length} items)</h1>
-          <p style={{ color: '#5c6e63', fontSize: '0.88rem' }}>Your personal collection of saved cakes, pastries &amp; bakery favourites.</p>
+    <div className="container page">
+      <Breadcrumbs items={[{ label: 'Wishlist' }]} />
+      <header className="page-hero" style={{ paddingBottom: 'var(--space-6)' }}>
+        <h1>Your wishlist</h1>
+        {!isAuthenticated && items.length > 0 && (
+          <p>
+            <Link to="/login" className="link">
+              Sign in
+            </Link>{' '}
+            to keep your saved cakes on every device.
+          </p>
+        )}
+      </header>
+      {items.length === 0 ? (
+        <EmptyState
+          icon={Heart}
+          title="Nothing saved yet"
+          message="Tap the heart on any cake to save it for later."
+          action={
+            <Link to="/shop" className="btn btn-primary">
+              Browse cakes
+            </Link>
+          }
+        />
+      ) : (
+        <div className="product-grid">
+          {items.map((p) => (
+            <ProductCard key={p._id || p.id} product={p} />
+          ))}
         </div>
-      </div>
-
-      <ProductGrid products={wishlistItems} />
+      )}
     </div>
   );
 };

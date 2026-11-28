@@ -1,6 +1,7 @@
 const express = require('express');
 const { StoreSettings } = require('../models');
 const { sendSuccess } = require('../utils/apiResponse');
+const { isEmailEnabled } = require('../services/emailService');
 
 const router = express.Router();
 
@@ -25,6 +26,8 @@ router.get('/public', async (req, res, next) => {
       minOrderValue: num(s.minOrderValue, 0),
       estimatedDispatchDays: num(s.estimatedDispatchDays, 1),
       estimatedDeliveryDays: num(s.estimatedDeliveryDays, 4),
+      // Lets the storefront offer self-service password reset only when emails can be sent.
+      passwordResetByEmail: isEmailEnabled(),
     });
   } catch (err) {
     next(err);

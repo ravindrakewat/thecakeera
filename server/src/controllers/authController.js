@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 
 const DUMMY_HASH = bcrypt.hashSync('timing-equaliser-not-a-real-password', 10);
 const { User, Session } = require('../models');
+const { sendPasswordResetEmail } = require('../services/emailService');
 const { sendSuccess } = require('../utils/apiResponse');
 const ApiError = require('../utils/ApiError');
 const {
@@ -210,7 +211,16 @@ const forgotPassword = async (req, res, next) => {
       user.passwordResetExpiresAt = new Date(Date.now() + minutes * 60 * 1000);
       await user.save();
 
-      // In production, send via Email service. For API testing environment, include resetToken in response.
+      const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+      const resetUrl = `${clientUrl}/reset-password?token=${resetToken}`;
+      try {
+        await sendPasswordResetEmail({ to: user.email, name: user.firstName, resetUrl, minutes });
+      } catch (mailErr) {
+        // Never reveal delivery problems to the requester (account enumeration); log for the operator.
+        console.error('[Email] Password reset email failed:', mailErr.message);
+      }
+
+      // Outside production the token is returned so the flow can be tested without email.
       return sendSuccess(res, 200, 'If the account exists, password reset instructions have been sent.', {
         resetToken: process.env.NODE_ENV === 'production' ? undefined : resetToken,
       });

@@ -1,14 +1,28 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { Cake } from 'lucide-react';
+import { EmptyState } from '../components/ui';
+import { usePageTitle } from '../hooks/useCategories';
 
 const NotFound = () => {
+  usePageTitle('Page not found');
   return (
-    <div className="container" style={{ padding: '4rem 0', textAlign: 'center' }}>
-      <h1 style={{ fontSize: '3rem', marginBottom: '1rem', color: '#1b4332' }}>404</h1>
-      <p style={{ fontSize: '1.2rem', color: '#5c6e63', marginBottom: '2rem' }}>
-        The herbal sanctuary page you are looking for does not exist.
-      </p>
-      <Link to="/" className="btn btn-primary">Return to Home</Link>
+    <div className="container page">
+      <EmptyState
+        icon={Cake}
+        title="We couldn’t find that page"
+        message="The link may be broken, or the page may have moved."
+        action={
+          <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Link to="/" className="btn btn-primary">
+              Go to home
+            </Link>
+            <Link to="/shop" className="btn">
+              Browse cakes
+            </Link>
+          </div>
+        }
+      />
     </div>
   );
 };

@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import AnnouncementBar from './components/layout/AnnouncementBar';
 import Header from './components/layout/Header';
 import Footer from './components/layout/Footer';
@@ -25,6 +25,8 @@ const OrderSuccess = lazy(() => import('./pages/OrderSuccess'));
 const PaymentFailed = lazy(() => import('./pages/PaymentFailed'));
 const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const Profile = lazy(() => import('./pages/Profile'));
 const OrderHistory = lazy(() => import('./pages/OrderHistory'));
 const OrderDetail = lazy(() => import('./pages/OrderDetail'));
@@ -52,6 +54,7 @@ const AdminShipments = lazy(() => import('./pages/admin/AdminShipments'));
 const AdminInvoices = lazy(() => import('./pages/admin/AdminInvoices'));
 
 function CustomerLayout({ children }) {
+  const location = useLocation();
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
       <a href="#main" className="skip-link">
@@ -60,9 +63,8 @@ function CustomerLayout({ children }) {
       <AnnouncementBar />
       <Header />
       <main id="main" tabIndex={-1} style={{ flex: 1, outline: 'none' }}>
-        <ErrorBoundary>
-          {children}
-        </ErrorBoundary>
+        {/* Keyed by path so an error on one page doesn't stick after navigating away. */}
+        <ErrorBoundary key={location.pathname}>{children}</ErrorBoundary>
       </main>
       <Footer />
     </div>
@@ -122,6 +124,8 @@ function App() {
                           <Route path="/wishlist" element={<Wishlist />} />
                           <Route path="/login" element={<Login />} />
                           <Route path="/register" element={<Register />} />
+                          <Route path="/forgot-password" element={<ForgotPassword />} />
+                          <Route path="/reset-password" element={<ResetPassword />} />
 
                           <Route
                             path="/checkout"

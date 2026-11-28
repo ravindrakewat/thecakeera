@@ -53,13 +53,12 @@ const AdminProductEdit = () => {
         setLoading(true);
         const [catRes, prodRes] = await Promise.all([
           categoryService.getCategories(),
-          adminService.getAdminProducts({ limit: 50 }),
+          adminService.getAdminProductDetail(id),
         ]);
 
         setCategories(catRes.data || []);
 
-        const prodList = prodRes.data || [];
-        const p = prodList.find((item) => item._id === id);
+        const p = prodRes.data;
 
         if (p) {
           setForm({

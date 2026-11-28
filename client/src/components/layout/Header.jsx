@@ -1,468 +1,287 @@
-import React, { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Search, ShoppingBag, Heart, User, Menu, ShieldCheck, Bell, LogOut } from 'lucide-react';
-import notificationService from '../../services/notificationService';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Search, Heart, ShoppingBag, User, Menu, X, Bell, Package, LogOut, LayoutDashboard, ChevronDown, LogIn, UserPlus, Home, Store } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { useWishlist } from '../../context/WishlistContext';
-import { siteConfig } from '../../config/siteConfig';
-import MobileMenu from './MobileMenu';
+import { useCategories } from '../../hooks/useCategories';
+import notificationService from '../../services/notificationService';
+
+const CountBadge = ({ count, label }) =>
+  count > 0 ? (
+    <span className="icon-badge" aria-label={`${count} ${label}`}>
+      {count > 99 ? '99+' : count}
+    </span>
+  ) : null;
+
+const SearchForm = ({ id, onDone }) => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [q, setQ] = useState('');
+
+  useEffect(() => {
+    if (location.pathname === '/search') setQ(new URLSearchParams(location.search).get('q') || '');
+  }, [location]);
+
+  const submit = (e) => {
+    e.preventDefault();
+    const term = q.trim();
+    if (!term) return;
+    navigate(`/search?q=${encodeURIComponent(term)}`);
+    onDone?.();
+  };
+
+  return (
+    <form role="search" className="header-search" onSubmit={submit}>
+      <label htmlFor={id} className="sr-only">
+        Search cakes and bakes
+      </label>
+      <Search size={18} aria-hidden="true" />
+      <input id={id} type="search" className="input" placeholder="Search cakes, cupcakes, cookies…" value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
+    </form>
+  );
+};
+
+const AccountMenu = ({ user, onLogout }) => {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const location = useLocation();
+
+  useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => {
+      if (e.type === 'keydown' && e.key !== 'Escape') return;
+      if (e.type === 'mousedown' && ref.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [open]);
+
+  return (
+    <div className="account-menu" ref={ref}>
+      <button type="button" className="header-icon account-trigger" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((o) => !o)}>
+        <span className="avatar" aria-hidden="true">
+          {(user.firstName || user.name || '?').charAt(0).toUpperCase()}
+        </span>
+        <span className="desktop-only account-name">{user.firstName || 'Account'}</span>
+        <ChevronDown size={14} className="desktop-only" aria-hidden="true" />
+        <span className="sr-only">Account menu</span>
+      </button>
+      {open && (
+        <div className="account-dropdown" role="menu">
+          <p className="account-dropdown-head">
+            <strong>{user.name || `${user.firstName} ${user.lastName}`}</strong>
+            <span className="muted text-xs truncate">{user.email}</span>
+          </p>
+          <Link role="menuitem" to="/profile">
+            <User size={16} /> My profile
+          </Link>
+          <Link role="menuitem" to="/orders">
+            <Package size={16} /> My orders
+          </Link>
+          <Link role="menuitem" to="/notifications">
+            <Bell size={16} /> Notifications
+          </Link>
+          {user.role === 'admin' && (
+            <Link role="menuitem" to="/admin">
+              <LayoutDashboard size={16} /> Admin dashboard
+            </Link>
+          )}
+          <button role="menuitem" type="button" onClick={onLogout} className="danger">
+            <LogOut size={16} /> Sign out
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const MobileDrawer = ({ open, onClose, user, onLogout }) => {
+  const { categories } = useCategories();
+  const panelRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', onKey);
+    setTimeout(() => panelRef.current?.querySelector('a, button')?.focus(), 30);
+    return () => {
+      document.body.style.overflow = prev;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+  // Portal: the sticky header's backdrop-filter would otherwise clip this fixed overlay.
+  return createPortal(
+    <div className="drawer-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <nav className="drawer" ref={panelRef} aria-label="Main menu">
+        <div className="drawer-head">
+          <img src="/logo.png" alt="" width="40" height="40" />
+          <span className="brand-name">The Cake Era</span>
+          <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close menu">
+            <X size={22} />
+          </button>
+        </div>
+        <div className="drawer-body">
+          <NavLink to="/" end onClick={onClose}>
+            <Home size={18} /> Home
+          </NavLink>
+          <NavLink to="/shop" onClick={onClose}>
+            <Store size={18} /> Shop all
+          </NavLink>
+          {categories.length > 0 && (
+            <>
+              <p className="drawer-label">Categories</p>
+              {categories.map((c) => (
+                <NavLink key={c._id} to={`/category/${c.slug}`} onClick={onClose} className="drawer-sub">
+                  {c.name}
+                </NavLink>
+              ))}
+            </>
+          )}
+          <p className="drawer-label">Account</p>
+          <NavLink to="/wishlist" onClick={onClose}>
+            <Heart size={18} /> Wishlist
+          </NavLink>
+          <NavLink to="/cart" onClick={onClose}>
+            <ShoppingBag size={18} /> Cart
+          </NavLink>
+          {user ? (
+            <>
+              <NavLink to="/orders" onClick={onClose}>
+                <Package size={18} /> My orders
+              </NavLink>
+              <NavLink to="/profile" onClick={onClose}>
+                <User size={18} /> My profile
+              </NavLink>
+              <NavLink to="/notifications" onClick={onClose}>
+                <Bell size={18} /> Notifications
+              </NavLink>
+              {user.role === 'admin' && (
+                <NavLink to="/admin" onClick={onClose}>
+                  <LayoutDashboard size={18} /> Admin dashboard
+                </NavLink>
+              )}
+              <button type="button" className="danger" onClick={onLogout}>
+                <LogOut size={18} /> Sign out
+              </button>
+            </>
+          ) : (
+            <div className="stack" style={{ marginTop: 'var(--space-4)' }}>
+              <Link to="/login" className="btn btn-primary btn-block" onClick={onClose}>
+                <LogIn size={18} /> Sign in
+              </Link>
+              <Link to="/register" className="btn btn-block" onClick={onClose}>
+                <UserPlus size={18} /> Create account
+              </Link>
+            </div>
+          )}
+        </div>
+      </nav>
+    </div>,
+    document.body
+  );
+};
 
 const Header = () => {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { user, isAuthenticated, logout } = useAuth();
   const { cartCount } = useCart();
   const { wishlistCount } = useWishlist();
-  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
-
   const navigate = useNavigate();
   const location = useLocation();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => setDrawerOpen(false), [location.pathname]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setUnread(0);
+      return;
+    }
+    notificationService
+      .getUnreadCount()
+      .then((res) => setUnread(res.data?.unreadCount || 0))
+      .catch(() => {});
+  }, [isAuthenticated, location.pathname]);
 
   const handleLogout = async () => {
+    setDrawerOpen(false);
     await logout();
     navigate('/');
   };
 
-  React.useEffect(() => {
-    if (isAuthenticated) {
-      notificationService
-        .getUnreadCount()
-        .then((res) => setUnreadNotifCount(res.data?.unreadCount || 0))
-        .catch(() => {});
-    }
-  }, [isAuthenticated]);
-
-  const handleSearchSubmit = (e) => {
-    e.preventDefault();
-    if (searchQuery.trim().length > 0) {
-      navigate(`/search?q=${encodeURIComponent(searchQuery.trim())}`);
-    }
-  };
-
-  const isHome = location.pathname === '/';
-  const isShop = location.pathname.startsWith('/shop');
-
   return (
-    <header
-      style={{
-        backgroundColor: '#ffffff',
-        color: '#153222',
-        position: 'sticky',
-        top: 0,
-        zIndex: 1000,
-        borderBottom: '1px solid #eae5dc',
-        boxShadow: '0 2px 12px rgba(21, 50, 34, 0.04)',
-      }}
-    >
-      <div
-        className="container-fluid"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          paddingTop: '0.85rem',
-          paddingBottom: '0.85rem',
-          gap: '1.25rem',
-        }}
-      >
-        {/* Brand Logo & Mobile Menu Toggle */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-          <button
-            onClick={() => setIsMobileMenuOpen(true)}
-            aria-label="Open navigation menu"
-            className="mobile-only"
-            style={{
-              background: 'none',
-              border: 'none',
-              color: '#153222',
-              cursor: 'pointer',
-              padding: '0.2rem',
-            }}
-          >
-            <Menu size={24} />
-          </button>
+    <header className="site-header">
+      <div className="container header-row">
+        <button type="button" className="header-icon mobile-only" onClick={() => setDrawerOpen(true)} aria-label="Open menu" aria-expanded={drawerOpen}>
+          <Menu size={22} />
+        </button>
 
-          <Link
-            to="/"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.75rem',
-              textDecoration: 'none',
-            }}
-          >
-            <img
-              src="/logo.png"
-              alt="The Cake Era"
-              className="header-brand-logo"
-              style={{
-                width: '46px',
-                height: '46px',
-                borderRadius: '50%',
-                objectFit: 'cover',
-                boxShadow: '0 2px 10px rgba(7, 40, 24, 0.25)',
-                border: '1.5px solid #d4af37',
-                flexShrink: 0,
-              }}
-            />
+        <Link to="/" className="brand" aria-label="The Cake Era home">
+          <img src="/logo.png" alt="" width="44" height="44" />
+          <span className="brand-text">
+            <span className="brand-name">The Cake Era</span>
+            <span className="brand-tag desktop-only">A new era of celebration</span>
+          </span>
+        </Link>
 
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
-              <span
-                className="header-brand-title"
-                style={{
-                  fontSize: '1.45rem',
-                  fontWeight: 700,
-                  fontFamily: 'var(--font-serif)',
-                  color: '#153222',
-                  letterSpacing: '-0.3px',
-                  lineHeight: 1.1,
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {siteConfig.brandName}
-              </span>
-              <span
-                className="desktop-only"
-                style={{
-                  fontSize: '0.62rem',
-                  fontWeight: 600,
-                  letterSpacing: '1.5px',
-                  color: '#997328',
-                  textTransform: 'uppercase',
-                  marginTop: '2px',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                A New Era Of Celebration
-              </span>
-            </div>
-          </Link>
+        <nav className="header-nav desktop-only" aria-label="Main">
+          <NavLink to="/" end>
+            Home
+          </NavLink>
+          <NavLink to="/shop">Shop</NavLink>
+        </nav>
+
+        <div className="header-search-wrap desktop-only">
+          <SearchForm id="header-search" />
         </div>
 
-        {/* Centered Search Field (Desktop) */}
-        <form
-          onSubmit={handleSearchSubmit}
-          className="desktop-only"
-          style={{ flex: 1, maxWidth: '440px', position: 'relative' }}
-        >
-          <Search
-            size={17}
-            color="#78887e"
-            style={{
-              position: 'absolute',
-              left: '14px',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              pointerEvents: 'none',
-            }}
-          />
-          <input
-            type="text"
-            placeholder="Search chocolate cakes, red velvet, pastries, cookies, breads..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '0.62rem 1.25rem 0.62rem 2.6rem',
-              borderRadius: '99px',
-              border: '1.5px solid #ded7cb',
-              backgroundColor: '#fbfaf7',
-              color: '#1a2e22',
-              fontSize: '0.86rem',
-              outline: 'none',
-              transition: 'var(--transition)',
-            }}
-            onFocus={(e) => {
-              e.target.style.borderColor = '#153222';
-              e.target.style.backgroundColor = '#ffffff';
-            }}
-            onBlur={(e) => {
-              e.target.style.borderColor = '#ded7cb';
-              e.target.style.backgroundColor = '#fbfaf7';
-            }}
-          />
-        </form>
-
-        {/* Navigation Links & Action Controls */}
-        <nav
-          className="header-nav-actions"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '1.4rem',
-            fontSize: '0.92rem',
-            fontWeight: 500,
-          }}
-        >
-          {/* Home Link with active indicator */}
-          <Link
-            to="/"
-            className="desktop-only"
-            style={{
-              color: isHome ? '#153222' : '#45564c',
-              fontWeight: isHome ? 600 : 500,
-              position: 'relative',
-              paddingBottom: '4px',
-              textDecoration: 'none',
-            }}
-          >
-            Home
-            {isHome && (
-              <span
-                style={{
-                  position: 'absolute',
-                  bottom: '-8px',
-                  left: 0,
-                  right: 0,
-                  height: '2px',
-                  backgroundColor: '#153222',
-                  borderRadius: '2px',
-                }}
-              />
-            )}
-          </Link>
-
-          {/* Shop Link */}
-          <Link
-            to="/shop"
-            className="desktop-only"
-            style={{
-              color: isShop ? '#153222' : '#45564c',
-              fontWeight: isShop ? 600 : 500,
-              position: 'relative',
-              paddingBottom: '4px',
-              textDecoration: 'none',
-            }}
-          >
-            Shop
-            {isShop && (
-              <span
-                style={{
-                  position: 'absolute',
-                  bottom: '-8px',
-                  left: 0,
-                  right: 0,
-                  height: '2px',
-                  backgroundColor: '#153222',
-                  borderRadius: '2px',
-                }}
-              />
-            )}
-          </Link>
-
-          {/* Wishlist */}
-          <Link
-            to="/wishlist"
-            style={{
-              color: '#153222',
-              position: 'relative',
-              display: 'flex',
-              alignItems: 'center',
-            }}
-            aria-label="Wishlist"
-          >
-            <Heart size={21} strokeWidth={1.8} color="#153222" />
-            {wishlistCount > 0 && (
-              <span
-                style={{
-                  position: 'absolute',
-                  top: '-7px',
-                  right: '-9px',
-                  backgroundColor: '#dd5226',
-                  color: '#ffffff',
-                  borderRadius: '50%',
-                  width: '18px',
-                  height: '18px',
-                  fontSize: '0.68rem',
-                  fontWeight: 700,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                {wishlistCount}
-              </span>
-            )}
-          </Link>
-
-          {/* Notifications (if authenticated) */}
+        <div className="header-actions">
           {isAuthenticated && (
-            <Link
-              to="/notifications"
-              style={{
-                color: '#153222',
-                position: 'relative',
-                display: 'flex',
-                alignItems: 'center',
-              }}
-              aria-label="Notifications"
-            >
-              <Bell size={21} strokeWidth={1.8} color="#153222" />
-              {unreadNotifCount > 0 && (
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: '-7px',
-                    right: '-9px',
-                    backgroundColor: '#dd5226',
-                    color: '#ffffff',
-                    borderRadius: '50%',
-                    width: '18px',
-                    height: '18px',
-                    fontSize: '0.68rem',
-                    fontWeight: 700,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  {unreadNotifCount}
-                </span>
-              )}
+            <Link to="/notifications" className="header-icon desktop-only" aria-label="Notifications">
+              <Bell size={21} />
+              <CountBadge count={unread} label="unread" />
             </Link>
           )}
-
-          {/* Cart Icon with Orange Pill/Circle Badge */}
-          <Link
-            to="/cart"
-            style={{
-              color: '#153222',
-              position: 'relative',
-              display: 'flex',
-              alignItems: 'center',
-            }}
-            aria-label="Shopping Cart"
-          >
-            <ShoppingBag size={21} strokeWidth={1.8} color="#153222" />
-            {cartCount > 0 && (
-              <span
-                style={{
-                  position: 'absolute',
-                  top: '-7px',
-                  right: '-10px',
-                  backgroundColor: '#dd5226',
-                  color: '#ffffff',
-                  borderRadius: '50%',
-                  width: '19px',
-                  height: '19px',
-                  fontSize: '0.7rem',
-                  fontWeight: 700,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  boxShadow: '0 2px 5px rgba(221, 82, 38, 0.4)',
-                }}
-              >
-                {cartCount}
-              </span>
-            )}
+          <Link to="/wishlist" className="header-icon" aria-label="Wishlist">
+            <Heart size={21} />
+            <CountBadge count={wishlistCount} label="saved" />
           </Link>
-
-          {/* User Account / Login */}
-          {isAuthenticated ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <Link
-                to="/profile"
-                style={{
-                  color: '#153222',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.35rem',
-                  textDecoration: 'none',
-                  fontWeight: 500,
-                }}
-              >
-                <User size={20} strokeWidth={1.8} />
-                <span className="desktop-only">{user?.firstName}</span>
-              </Link>
-              {user?.role === 'admin' && (
-                <Link
-                  to="/admin"
-                  title="Admin Dashboard"
-                  className="desktop-only"
-                  style={{ color: '#2d6a4f', display: 'flex', alignItems: 'center' }}
-                >
-                  <ShieldCheck size={20} />
-                </Link>
-              )}
-              <button
-                onClick={handleLogout}
-                title="Logout"
-                style={{
-                  background: 'rgba(221, 82, 38, 0.08)',
-                  border: '1px solid rgba(221, 82, 38, 0.25)',
-                  color: '#dd5226',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.3rem',
-                  fontSize: '0.8rem',
-                  fontWeight: 600,
-                  padding: '0.35rem 0.65rem',
-                  borderRadius: '8px',
-                  transition: 'all 0.2s',
-                }}
-              >
-                <LogOut size={15} color="#dd5226" />
-                <span className="desktop-only">Logout</span>
-              </button>
-            </div>
+          <Link to="/cart" className="header-icon" aria-label="Cart">
+            <ShoppingBag size={21} />
+            <CountBadge count={cartCount} label="in cart" />
+          </Link>
+          {isAuthenticated && user ? (
+            <AccountMenu user={user} onLogout={handleLogout} />
           ) : (
-            <Link
-              to="/login"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                color: '#153222',
-                fontWeight: 500,
-                textDecoration: 'none',
-                padding: '0.4rem 0.6rem',
-                borderRadius: '8px',
-              }}
-            >
-              <User size={19} strokeWidth={1.8} color="#153222" />
-              <span className="desktop-only">Login</span>
-            </Link>
+            <>
+              <Link to="/login" state={{ from: location }} className="btn btn-sm btn-primary desktop-only" style={{ marginLeft: 6 }}>
+                Sign in
+              </Link>
+              <Link to="/login" state={{ from: location }} className="header-icon mobile-only" aria-label="Sign in">
+                <User size={21} />
+              </Link>
+            </>
           )}
-        </nav>
+        </div>
       </div>
 
-      {/* Mobile Search Form Bar */}
-      <div className="mobile-only" style={{ padding: '0 1.5rem 0.75rem 1.5rem' }}>
-        <form onSubmit={handleSearchSubmit} style={{ position: 'relative', width: '100%' }}>
-          <Search
-            size={16}
-            color="#78887e"
-            style={{
-              position: 'absolute',
-              left: '12px',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              pointerEvents: 'none',
-            }}
-          />
-          <input
-            type="text"
-            placeholder="Search cakes, pastries, cookies..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '0.52rem 1rem 0.52rem 2.4rem',
-              borderRadius: '99px',
-              border: '1.5px solid #ded7cb',
-              backgroundColor: '#fbfaf7',
-              fontSize: '0.85rem',
-              outline: 'none',
-            }}
-          />
-        </form>
+      <div className="container mobile-only header-mobile-search">
+        <SearchForm id="header-search-mobile" />
       </div>
 
-      {/* Mobile Navigation Drawer */}
-      <MobileMenu isOpen={isMobileMenuOpen} onClose={() => setIsMobileMenuOpen(false)} />
+      <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} user={isAuthenticated ? user : null} onLogout={handleLogout} />
     </header>
   );
 };

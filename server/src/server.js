@@ -17,6 +17,9 @@ if (process.env.NODE_ENV === 'production') {
     console.error('[Security Fatal] Production startup blocked: RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be set.');
     process.exit(1);
   }
+  if (!process.env.RAZORPAY_WEBHOOK_SECRET) {
+    console.warn('[Security Warning] RAZORPAY_WEBHOOK_SECRET is not set: Razorpay webhooks will be rejected. Payments still confirm via checkout verification, but set it for reliability.');
+  }
   if (!process.env.MONGO_URI) {
     console.error('[Config Fatal] Production startup blocked: MONGO_URI environment variable is required.');
     process.exit(1);
@@ -26,6 +29,20 @@ if (process.env.NODE_ENV === 'production') {
 const PORT = parseInt(process.env.PORT, 10) || 5000;
 
 let server;
+let expiryTimer;
+
+// Cancel unpaid orders older than PENDING_ORDER_EXPIRY_MINUTES (default 60) every 10 minutes,
+// releasing their coupon reservations. Late payments for them are refunded automatically.
+const startOrderExpirySweeper = () => {
+  const { expireStalePendingOrders } = require('./services/orderLifecycle');
+  const run = () =>
+    expireStalePendingOrders()
+      .then((n) => n && console.log(`[Orders] Expired ${n} unpaid order(s).`))
+      .catch((err) => console.error('[Orders] Expiry sweep failed:', err.message));
+  expiryTimer = setInterval(run, 10 * 60 * 1000);
+  expiryTimer.unref();
+  run();
+};
 
 // ─────────────────────────────────────────────────────────────
 // Graceful shutdown helper
@@ -33,6 +50,7 @@ let server;
 const gracefulShutdown = async (signal) => {
   console.log(`[Process] ${signal} received. Starting graceful shutdown...`);
   try {
+    if (expiryTimer) clearInterval(expiryTimer);
     if (server) {
       await new Promise((resolve) => {
         server.close(resolve);
@@ -53,9 +71,10 @@ const gracefulShutdown = async (signal) => {
 // ─────────────────────────────────────────────────────────────
 connectDB()
   .then(() => {
+    startOrderExpirySweeper();
     server = app.listen(PORT, () => {
       console.log(
-        `[Server] Herbal E-Commerce API running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`
+        `[Server] The Cake Era API running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`
       );
     });
   })

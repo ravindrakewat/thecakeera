@@ -3,6 +3,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const compression = require('compression');
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 
 const { helmetMiddleware, apiLimiter } = require('./middleware/securityMiddleware');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
@@ -22,111 +23,132 @@ const notificationRoutes = require('./routes/notificationRoutes');
 const couponRoutes = require('./routes/couponRoutes');
 const shippingRoutes = require('./routes/shippingRoutes');
 const bannerRoutes = require('./routes/bannerRoutes');
+const mediaRoutes = require('./routes/mediaRoutes');
+const settingsRoutes = require('./routes/settingsRoutes');
+
+const isProduction = process.env.NODE_ENV === 'production';
 
 const app = express();
+app.disable('x-powered-by');
 
-// Security & Optimization Middlewares
-app.use(helmetMiddleware);
-app.use(compression()); // Gzip/Brotli payload compression for fast mobile loading
-app.use('/api', apiLimiter);
+// ─── Reverse proxy ───────────────────────────────────────────
+// Behind Render/Railway/nginx/Cloudflare the client IP arrives in X-Forwarded-For. Without
+// this, every request appears to come from the proxy and all users share one rate limit.
+const parseTrustProxy = (value) => {
+  if (value === undefined || value === '') return isProduction ? 1 : false;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  const n = Number.parseInt(value, 10);
+  return Number.isInteger(n) ? n : value; // also accepts e.g. "loopback, 10.0.0.0/8"
+};
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 
-
-// Global Middlewares
-app.use(
-  express.json({
-    limit: '25mb',
-    verify: (req, res, buf) => {
-      req.rawBody = buf;
-    },
-  })
-);
-app.use(express.urlencoded({ extended: true, limit: '25mb' }));
-app.use(cookieParser());
-
-// CORS — explicit allowlist, never wildcard with credentials
+// ─── CORS ────────────────────────────────────────────────────
+// Exact allowlist plus optional regex patterns for preview deployments. Never a wildcard,
+// because requests carry credentials.
 const buildAllowedOrigins = () => {
-  const base = [
-    process.env.CLIENT_URL || 'http://localhost:5173',
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
+  const production = [
     'https://thecakeera.in',
     'https://www.thecakeera.in',
-    'http://thecakeera.in',
-    'http://www.thecakeera.in',
-    'https://api.thecakeera.in',
     'https://thecakeera.com',
     'https://www.thecakeera.com',
     'https://thecakeera.vercel.app',
   ];
-  // Support comma-separated additional origins: EXTRA_CLIENT_URLS=https://a.com,https://b.com
-  const extras = process.env.EXTRA_CLIENT_URLS
-    ? process.env.EXTRA_CLIENT_URLS.split(',').map((u) => u.trim()).filter(Boolean)
-    : [];
-  return [...new Set([...base, ...extras])];
+  const development = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173'];
+  const fromEnv = [process.env.CLIENT_URL, ...(process.env.EXTRA_CLIENT_URLS || '').split(',')]
+    .map((u) => (u || '').trim().replace(/\/$/, ''))
+    .filter(Boolean);
+  return [...new Set([...production, ...(isProduction ? [] : development), ...fromEnv])];
 };
+
+const buildOriginPatterns = () =>
+  (process.env.CORS_ORIGIN_PATTERNS || '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      try {
+        return new RegExp(p);
+      } catch (_) {
+        console.warn(`[CORS] Ignoring invalid pattern in CORS_ORIGIN_PATTERNS: ${p}`);
+        return null;
+      }
+    })
+    .filter(Boolean);
+
+const allowedOrigins = buildAllowedOrigins();
+const originPatterns = buildOriginPatterns();
+const isAllowedOrigin = (origin) => allowedOrigins.includes(origin) || originPatterns.some((re) => re.test(origin));
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (e.g., curl, Postman, same-server, uptime monitors)
-      if (!origin) return callback(null, true);
-      const allowedOrigins = buildAllowedOrigins();
-      // Allow listed origins or any Vercel deployment (*.vercel.app)
-      if (allowedOrigins.includes(origin) || origin.endsWith('.vercel.app')) {
-        return callback(null, true);
-      }
-      callback(new Error(`CORS: Origin '${origin}' is not allowed.`));
+      // No Origin header: server-to-server calls, webhooks, curl, uptime monitors.
+      if (!origin || isAllowedOrigin(origin)) return callback(null, true);
+      return callback(new Error(`CORS: Origin '${origin}' is not allowed.`));
     },
     credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Idempotency-Key'],
+    maxAge: 600,
   })
 );
 
 app.buildAllowedOrigins = buildAllowedOrigins;
+app.isAllowedOrigin = isAllowedOrigin;
 
-// Root & Health Check Endpoints
-app.get('/', (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'The Cake Era Bakery API is running',
-    status: 'healthy',
-  });
+// ─── Security & compression ──────────────────────────────────
+app.use(helmetMiddleware);
+app.use(compression());
+app.use('/api', apiLimiter);
+
+// ─── Body parsing ────────────────────────────────────────────
+// The raw body is kept for webhook signature verification.
+const keepRawBody = (req, res, buf) => {
+  req.rawBody = buf;
+};
+// Admin product, category and banner forms upload images inline, so those write routes
+// accept larger bodies. Everything else is limited to 1 MB.
+const largeJson = express.json({ limit: process.env.ADMIN_UPLOAD_LIMIT || '15mb', verify: keepRawBody });
+const largeBodyPaths = ['/api/products', '/api/categories', '/api/admin/banners', '/api/admin/settings'];
+app.use(largeBodyPaths, (req, res, next) => (['POST', 'PATCH', 'PUT'].includes(req.method) ? largeJson(req, res, next) : next()));
+app.use(express.json({ limit: '1mb', verify: keepRawBody }));
+app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+app.use(cookieParser());
+
+// ─── Health checks ───────────────────────────────────────────
+const dbStatusMap = { 0: 'Disconnected', 1: 'Connected', 2: 'Connecting', 3: 'Disconnecting' };
+
+app.get(['/', '/health'], (req, res) => {
+  res.status(200).json({ success: true, message: 'The Cake Era API is running', status: 'healthy' });
 });
 
-app.get('/health', (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'Herbal E-Commerce API is running',
-    status: 'healthy',
-  });
-});
-
-// Diagnostic detailed health check endpoint
+// Public: only up/down. Detailed diagnostics require the HEALTH_CHECK_TOKEN header.
 app.get('/api/health', (req, res) => {
-  const dbStatusMap = {
-    0: 'Disconnected',
-    1: 'Connected',
-    2: 'Connecting',
-    3: 'Disconnecting',
-  };
-
   const dbState = mongoose.connection.readyState;
+  const healthy = dbState === 1;
+  const body = { success: healthy, status: healthy ? 'healthy' : 'degraded', timestamp: new Date().toISOString() };
 
-  res.status(200).json({
-    success: true,
-    message: 'Herbal E-Commerce API is running',
-    status: 'healthy',
-    timestamp: new Date().toISOString(),
-    environment: process.env.NODE_ENV || 'development',
-    uptime: Math.floor(process.uptime()),
-    database: {
-      status: dbStatusMap[dbState] || 'Unknown',
-      host: mongoose.connection.host || 'N/A',
-      name: mongoose.connection.name || 'N/A',
-    },
-  });
+  const token = process.env.HEALTH_CHECK_TOKEN;
+  const provided = req.get('x-health-token');
+  const authorized =
+    token &&
+    typeof provided === 'string' &&
+    provided.length === token.length &&
+    crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(token));
+
+  if (authorized) {
+    Object.assign(body, {
+      environment: process.env.NODE_ENV || 'development',
+      uptime: Math.floor(process.uptime()),
+      database: { status: dbStatusMap[dbState] || 'Unknown', name: mongoose.connection.name || 'N/A' },
+      memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
+    });
+  }
+  res.set('Cache-Control', 'no-store');
+  res.status(healthy ? 200 : 503).json(body);
 });
 
-// API Routes
+// ─── API routes ──────────────────────────────────────────────
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/categories', categoryRoutes);
@@ -141,8 +163,10 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/coupons', couponRoutes);
 app.use('/api/shipping', shippingRoutes);
 app.use('/api/banners', bannerRoutes);
+app.use('/api/media', mediaRoutes);
+app.use('/api/settings', settingsRoutes);
 
-// Error Handling Middlewares
+// ─── Errors ──────────────────────────────────────────────────
 app.use(notFound);
 app.use(errorHandler);
 

@@ -48,7 +48,7 @@ const seedIfEmpty = async () => {
         name: 'Designer & Themed Cakes',
         slug: 'designer-cakes',
         description: 'Opulent double-tiered, customized floral, and edible gold luxury celebration cakes.',
-        image: 'https://images.unsplash.com/photo-1535141192574-5d4897c13136?q=80&w=800',
+        image: 'https://images.unsplash.com/photo-1535254973040-607b474cb50d?q=80&w=800',
         isActive: true,
       },
       {
@@ -107,8 +107,6 @@ const seedIfEmpty = async () => {
           { url: 'https://images.unsplash.com/photo-1606890737304-57a1ca8a5b62?q=80&w=800', alt: 'Belgian Chocolate Cake Texture Slice', sortOrder: 1, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 4.9,
-        reviewCount: 48,
       },
       {
         name: 'Classic Red Velvet Cream Cheese Cake',
@@ -134,8 +132,6 @@ const seedIfEmpty = async () => {
           { url: 'https://images.unsplash.com/photo-1616541823729-00fe0aacd32c?q=80&w=800', alt: 'Classic Red Velvet Cream Cheese Cake', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 4.9,
-        reviewCount: 36,
       },
       {
         name: 'Royal Golden Floral Tiered Cake',
@@ -156,13 +152,11 @@ const seedIfEmpty = async () => {
         sellingPrice: 1599,
         category: categories[1]._id,
         stockQuantity: 15,
-        thumbnail: 'https://images.unsplash.com/photo-1535141192574-5d4897c13136?q=80&w=800',
+        thumbnail: 'https://images.unsplash.com/photo-1535254973040-607b474cb50d?q=80&w=800',
         images: [
-          { url: 'https://images.unsplash.com/photo-1535141192574-5d4897c13136?q=80&w=800', alt: 'Royal Golden Floral Tiered Cake', sortOrder: 0, width: 800, height: 800 }
+          { url: 'https://images.unsplash.com/photo-1535254973040-607b474cb50d?q=80&w=800', alt: 'Royal Golden Floral Tiered Cake', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 5.0,
-        reviewCount: 22,
       },
     ]);
 

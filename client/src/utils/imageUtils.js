@@ -18,11 +18,29 @@ const DEFAULT_CAKE_IMAGE = 'https://images.unsplash.com/photo-1578985545062-6992
  */
 export const getProductImage = (product) => {
   if (!product) return DEFAULT_CAKE_IMAGE;
-  const slug = product.slug || '';
-  if (PRODUCT_IMAGE_MAP[slug]) {
-    return PRODUCT_IMAGE_MAP[slug];
-  }
-  return product.thumbnail || product.images?.[0]?.url || product.image || DEFAULT_CAKE_IMAGE;
+  // The product's own images always win; the slug map is only a fallback for seeded
+  // products that have no image, so admin-uploaded photos are never overridden.
+  return (
+    product.thumbnail ||
+    product.images?.[0]?.url ||
+    product.image ||
+    PRODUCT_IMAGE_MAP[product.slug || ''] ||
+    DEFAULT_CAKE_IMAGE
+  );
+};
+
+/** All gallery images for a product: thumbnail first, then gallery, without duplicates. */
+export const getProductGallery = (product) => {
+  if (!product) return [DEFAULT_CAKE_IMAGE];
+  const urls = [product.thumbnail, ...(product.images || []).map((i) => i?.url)].filter(Boolean);
+  const unique = [...new Set(urls)];
+  return unique.length ? unique : [getProductImage(product)];
+};
+
+/** Second image for hover swaps on product cards, if the product has one. */
+export const getProductAltImage = (product) => {
+  const gallery = getProductGallery(product);
+  return gallery.length > 1 ? gallery[1] : null;
 };
 
 /**
@@ -59,4 +77,15 @@ export const getOptimizedImageUrl = (url, options = {}) => {
   }
 
   return url;
+};
+
+/**
+ * onError handler for <img>: swap a broken product image for the bakery fallback once.
+ * Usage: <img src={url} onError={handleImageError(product)} />
+ */
+export const handleImageError = (product) => (e) => {
+  const img = e.currentTarget;
+  if (img.dataset.fallback) return;
+  img.dataset.fallback = '1';
+  img.src = PRODUCT_IMAGE_MAP[product?.slug || ''] || DEFAULT_CAKE_IMAGE;
 };

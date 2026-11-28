@@ -1,9 +1,7 @@
-const sendSuccess = (res, statusCode = 200, message = 'Success', data = null) => {
-  return res.status(statusCode).json({
-    success: true,
-    message,
-    data,
-  });
+const sendSuccess = (res, statusCode = 200, message = 'Success', data = null, pagination = undefined) => {
+  const body = { success: true, message, data };
+  if (pagination) body.pagination = pagination;
+  return res.status(statusCode).json(body);
 };
 
 const sendPaginatedSuccess = (res, statusCode = 200, message = 'Success', data = [], pagination = {}) => {

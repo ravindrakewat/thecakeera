@@ -1,4 +1,6 @@
-import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
+import React, { createContext, useState, useEffect, useContext, useCallback, useRef } from 'react';
+
+const MAX_QTY = 99;
 import { cartService } from '../services/cartService';
 import { useAuth } from './AuthContext';
 
@@ -19,6 +21,8 @@ export const CartProvider = ({ children }) => {
 
   const [serverCart, setServerCart] = useState({ items: [], subtotal: 0, itemCount: 0 });
   const [loading, setLoading] = useState(false);
+  // True once the signed-in user's server cart has been loaded (or merged) at least once.
+  const [serverLoaded, setServerLoaded] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
 
   // Sync guest cart to localStorage
@@ -32,12 +36,12 @@ export const CartProvider = ({ children }) => {
     }
   }, [guestCart, isAuthenticated]);
 
-  const showToast = (message) => {
+  const toastTimer = useRef(null);
+  const showToast = useCallback((message) => {
+    clearTimeout(toastTimer.current);
     setToastMessage(message);
-    setTimeout(() => {
-      setToastMessage(null);
-    }, 3000);
-  };
+    toastTimer.current = setTimeout(() => setToastMessage(null), 3000);
+  }, []);
 
   // Fetch server cart for authenticated users
   const fetchServerCart = useCallback(async () => {
@@ -84,9 +88,10 @@ export const CartProvider = ({ children }) => {
 
   useEffect(() => {
     if (authStatus === 'AUTHENTICATED') {
-      handleLoginCartMerge();
+      handleLoginCartMerge().finally(() => setServerLoaded(true));
     } else if (authStatus === 'UNAUTHENTICATED') {
       setServerCart({ items: [], subtotal: 0, itemCount: 0 });
+      setServerLoaded(false);
     }
   }, [authStatus, handleLoginCartMerge]);
 
@@ -110,9 +115,7 @@ export const CartProvider = ({ children }) => {
       setGuestCart((prev) => {
         const idx = prev.findIndex((i) => i.product === productId);
         if (idx > -1) {
-          const updated = [...prev];
-          updated[idx].quantity += quantity;
-          return updated;
+          return prev.map((item, i) => (i === idx ? { ...item, quantity: Math.min(MAX_QTY, item.quantity + quantity) } : item));
         }
         const sellingPrice = product.sellingPrice || product.price || 0;
         const mrp = product.mrp || product.originalPrice || sellingPrice;
@@ -125,7 +128,7 @@ export const CartProvider = ({ children }) => {
             price: sellingPrice,
             mrp,
             image: product.thumbnail || product.images?.[0]?.url || '',
-            quantity,
+            quantity: Math.min(MAX_QTY, quantity),
             stockStatus: product.stockStatus || 'IN_STOCK',
           },
         ];
@@ -153,7 +156,7 @@ export const CartProvider = ({ children }) => {
       }
     } else {
       setGuestCart((prev) =>
-        prev.map((item) => (item.product === productId ? { ...item, quantity: newQuantity } : item))
+        prev.map((item) => (item.product === productId ? { ...item, quantity: Math.min(MAX_QTY, newQuantity) } : item))
       );
     }
   };
@@ -178,8 +181,17 @@ export const CartProvider = ({ children }) => {
     }
   };
 
-  // Clear Cart
-  const clearCart = async () => {
+  // Clear Cart. { silent: true } after checkout: the server already emptied the cart when
+  // the order was placed, so just reset local state without another request or toast.
+  const clearCart = async ({ silent = false } = {}) => {
+    if (silent) {
+      setServerCart({ items: [], subtotal: 0, itemCount: 0 });
+      setGuestCart([]);
+      try {
+        localStorage.removeItem('cakeera_guest_cart');
+      } catch (_) {}
+      return;
+    }
     if (isAuthenticated) {
       try {
         setLoading(true);
@@ -230,6 +242,7 @@ export const CartProvider = ({ children }) => {
         cartCount,
         cartSubtotal,
         loading,
+        cartReady: authStatus !== 'LOADING' && (!isAuthenticated || serverLoaded),
         addToCart,
         updateQuantity,
         removeFromCart,

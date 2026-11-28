@@ -19,6 +19,13 @@ const validateProfileUpdate = (req, res, next) => {
     errors.push('Last name cannot be empty');
   }
 
+  if (phone !== undefined && (typeof phone !== 'string' || !/^[6-9]\d{9}$/.test(phone.trim()))) {
+    errors.push('A valid 10-digit mobile number is required');
+  }
+  for (const [label, value] of [['First name', firstName], ['Last name', lastName]]) {
+    if (typeof value === 'string' && value.trim().length > 60) errors.push(`${label} must be at most 60 characters`);
+  }
+
   if (errors.length > 0) {
     return next(new ApiError(400, 'Profile Validation Error', errors));
   }

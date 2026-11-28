@@ -53,10 +53,13 @@ const AdminInvoices = lazy(() => import('./pages/admin/AdminInvoices'));
 
 function CustomerLayout({ children }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', backgroundColor: 'var(--bg-cream)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+      <a href="#main" className="skip-link">
+        Skip to content
+      </a>
       <AnnouncementBar />
       <Header />
-      <main style={{ flex: 1 }}>
+      <main id="main" tabIndex={-1} style={{ flex: 1, outline: 'none' }}>
         <ErrorBoundary>
           {children}
         </ErrorBoundary>
@@ -114,7 +117,6 @@ function App() {
                           <Route path="/shop" element={<Shop />} />
                           <Route path="/category/:slug" element={<Category />} />
                           <Route path="/product/:slug" element={<ProductDetails />} />
-                          <Route path="/product/:id" element={<ProductDetails />} />
                           <Route path="/search" element={<SearchResults />} />
                           <Route path="/cart" element={<Cart />} />
                           <Route path="/wishlist" element={<Wishlist />} />

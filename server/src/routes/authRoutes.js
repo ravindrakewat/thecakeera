@@ -12,6 +12,7 @@ const {
 const { protect } = require('../middleware/authMiddleware');
 const { preventCache } = require('../middleware/cacheMiddleware');
 const { authLimiter } = require('../middleware/securityMiddleware');
+const { requireXhrHeader } = require('../utils/authUtils');
 const {
   validateRegister,
   validateLogin,
@@ -24,9 +25,9 @@ router.use(preventCache);
 
 router.post('/register', authLimiter, validateRegister, registerUser);
 router.post('/login', authLimiter, validateLogin, loginUser);
-router.post('/refresh', refreshTokenHandler);
+router.post('/refresh', requireXhrHeader, refreshTokenHandler);
 router.get('/me', protect, getMe);
-router.post('/logout', logoutUser);
+router.post('/logout', requireXhrHeader, logoutUser);
 router.post('/forgot-password', authLimiter, validateForgotPassword, forgotPassword);
 router.post('/reset-password', authLimiter, validateResetPassword, resetPassword);
 

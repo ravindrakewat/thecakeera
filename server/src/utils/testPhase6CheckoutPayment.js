@@ -1,8 +1,13 @@
+require('./testDbGuard');
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
 const http = require('http');
 const crypto = require('crypto');
 dotenv.config();
+// Legacy script: always use mock payments, never the real Razorpay API.
+delete process.env.RAZORPAY_KEY_ID;
+delete process.env.RAZORPAY_KEY_SECRET;
+process.env.RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || 'legacy_test_webhook_secret';
 
 const app = require('../app');
 const { User, Category, Product, Cart, Address, Order, Payment, WebhookEvent } = require('../models');
@@ -326,12 +331,23 @@ const runPhase6Tests = async () => {
     console.assert(dupVerify.status === 200, 'Duplicate payment verification should handle idempotently');
 
     // Webhook Duplicate Event Test
-    const webhookRes = await request('/api/payment/razorpay/webhook', 'POST', {
+    const webhookBody = {
       event_id: 'evt_test_101',
       event: 'payment.captured',
       payload: {
         payment: { entity: { order_id: rzpOrderId, id: 'pay_mock_999888777' } },
       },
+    };
+    // Unsigned webhooks must be rejected (this was the payment-bypass vulnerability).
+    const unsignedRes = await request('/api/payment/razorpay/webhook', 'POST', webhookBody);
+    console.assert(unsignedRes.status === 400, 'Unsigned webhook must be rejected with 400');
+
+    const webhookSignature = crypto
+      .createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET)
+      .update(JSON.stringify(webhookBody))
+      .digest('hex');
+    const webhookRes = await request('/api/payment/razorpay/webhook', 'POST', webhookBody, {
+      'x-razorpay-signature': webhookSignature,
     });
     console.assert(webhookRes.status === 200, 'Webhook processing should return 200');
 

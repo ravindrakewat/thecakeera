@@ -15,6 +15,16 @@ export const getAdminProducts = async (params = {}) => {
   return response.data;
 };
 
+export const getAdminProductDetail = async (id) => {
+  const response = await api.get(`/admin/products/${id}`);
+  return response.data;
+};
+
+export const getAdminPayments = async (params = {}) => {
+  const response = await api.get('/admin/payments', { params });
+  return response.data;
+};
+
 export const getAdminInventory = async (params = {}) => {
   const response = await api.get('/admin/inventory', { params });
   return response.data;
@@ -185,6 +195,8 @@ export default {
   getDashboardMetrics,
   getRevenueTrend,
   getAdminProducts,
+  getAdminProductDetail,
+  getAdminPayments,
   getAdminInventory,
   updateAdminInventory,
   getAdminOrders,

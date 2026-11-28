@@ -2,8 +2,8 @@ const mongoose = require('mongoose');
 
 const storeSettingsSchema = new mongoose.Schema(
   {
-    storeName: { type: String, default: 'Herbal E-Commerce' },
-    supportEmail: { type: String, default: 'support@herbal.com' },
+    storeName: { type: String, default: 'The Cake Era' },
+    supportEmail: { type: String, default: 'contact@thecakeera.in' },
     supportPhone: { type: String, default: '+91 98765 43210' },
     currency: { type: String, default: '₹' },
 
@@ -33,14 +33,14 @@ const storeSettingsSchema = new mongoose.Schema(
 
     // GST & Tax Configuration
     taxRate: { type: Number, default: 0.00, min: 0 },
-    legalBusinessName: { type: String, default: 'Herbal Essence Private Limited', trim: true },
+    legalBusinessName: { type: String, default: 'The Cake Era', trim: true },
     businessAddress: {
-      addressLine1: { type: String, default: 'Plot 42, Herbal Knowledge Park', trim: true },
-      addressLine2: { type: String, default: 'MIDC Industrial Area', trim: true },
+      addressLine1: { type: String, default: '', trim: true },
+      addressLine2: { type: String, default: '', trim: true },
       city: { type: String, default: 'Mumbai', trim: true },
       state: { type: String, default: 'Maharashtra', trim: true },
       stateCode: { type: String, default: '27', trim: true },
-      pincode: { type: String, default: '400093', trim: true },
+      pincode: { type: String, default: '', trim: true },
       country: { type: String, default: 'India', trim: true },
     },
     gstin: { type: String, default: '', trim: true, uppercase: true },
@@ -48,7 +48,7 @@ const storeSettingsSchema = new mongoose.Schema(
     stateName: { type: String, default: 'Maharashtra', trim: true },
     invoicePrefix: { type: String, default: 'INV', trim: true, uppercase: true },
     invoiceContactPhone: { type: String, default: '+91 98765 43210', trim: true },
-    invoiceContactEmail: { type: String, default: 'billing@herbal.com', trim: true },
+    invoiceContactEmail: { type: String, default: 'contact@thecakeera.in', trim: true },
     pricesIncludeTax: { type: Boolean, default: true },
   },
   { timestamps: true }

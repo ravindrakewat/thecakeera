@@ -14,7 +14,13 @@ const previewOrder = async (req, res, next) => {
 
 const createOrder = async (req, res, next) => {
   try {
-    const order = await orderService.createOrder(req.user._id, req.body);
+    const { addressId, paymentMethod, couponCode } = req.body;
+    const order = await orderService.createOrder(req.user._id, {
+      addressId,
+      paymentMethod,
+      couponCode,
+      idempotencyKey: req.body.idempotencyKey || req.get('Idempotency-Key'),
+    });
     return sendSuccess(res, 201, 'Order created successfully', order);
   } catch (error) {
     next(error);

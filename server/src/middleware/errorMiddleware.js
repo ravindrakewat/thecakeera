@@ -1,40 +1,51 @@
 const ApiError = require('../utils/ApiError');
 
 const notFound = (req, res, next) => {
-  const error = new ApiError(404, `Resource Not Found - ${req.originalUrl}`);
-  next(error);
+  next(new ApiError(404, `Resource Not Found - ${req.originalUrl}`));
 };
 
+// eslint-disable-next-line no-unused-vars
 const errorHandler = (err, req, res, next) => {
-  let statusCode = err.statusCode || 500;
+  const isProduction = process.env.NODE_ENV === 'production';
+  let statusCode = err.statusCode || err.status || 500;
   let message = err.message || 'Internal Server Error';
-  let errors = err.errors || [];
+  let errors = Array.isArray(err.errors) ? err.errors : [];
 
-  // Mongoose Bad ObjectId (CastError)
-  if (err.name === 'CastError' && err.kind === 'ObjectId') {
+  if (err.name === 'CastError') {
     statusCode = 400;
-    message = `Invalid ID format for resource: ${err.value}`;
-  }
-
-  // Mongoose Duplicate Key Error (11000)
-  if (err.code === 11000) {
-    statusCode = 400;
-    const field = Object.keys(err.keyValue)[0];
+    message = `Invalid value for ${err.path || 'parameter'}.`;
+  } else if (err.code === 11000) {
+    statusCode = 409;
+    const field = Object.keys(err.keyValue || err.keyPattern || {})[0] || 'field';
     message = `Duplicate value entered for ${field} field. Please use another value.`;
+  } else if (err.name === 'ValidationError') {
+    statusCode = 400;
+    message = 'Validation failed';
+    errors = Object.values(err.errors || {}).map((val) => val.message);
+  } else if (err.type === 'entity.parse.failed') {
+    statusCode = 400;
+    message = 'Malformed JSON request body.';
+  } else if (err.type === 'entity.too.large') {
+    statusCode = 413;
+    message = 'Request body is too large.';
+  } else if (typeof message === 'string' && message.startsWith('CORS:')) {
+    statusCode = 403;
   }
 
-  // Mongoose Validation Error
-  if (err.name === 'ValidationError') {
-    statusCode = 400;
-    message = 'Database Validation Error';
-    errors = Object.values(err.errors).map((val) => val.message);
+  if (statusCode >= 500) {
+    console.error(`[Error] ${req.method} ${req.originalUrl}:`, err.stack || err.message);
+    if (isProduction) {
+      message = 'Something went wrong on our side. Please try again.';
+      errors = [];
+    }
   }
 
   res.status(statusCode).json({
     success: false,
     message,
     errors: errors.length > 0 ? errors : undefined,
-    stack: process.env.NODE_ENV === 'production' ? undefined : err.stack,
+    data: err.data || undefined,
+    stack: isProduction ? undefined : err.stack,
   });
 };
 

@@ -1,3 +1,4 @@
+require('./testDbGuard');
 const http = require('http');
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
@@ -124,7 +125,7 @@ const runRegressionSuite = async () => {
       method: 'GET',
       headers: { Origin: 'http://unauthorized-origin.com' },
     });
-    if (resBlocked.statusCode === 500 && JSON.stringify(resBlocked.body).includes('CORS: Origin')) {
+    if (resBlocked.statusCode === 403 && JSON.stringify(resBlocked.body).includes('CORS: Origin')) {
       console.log('  ✅ Unauthorized origin correctly blocked by CORS.');
       passed++;
     } else {
@@ -157,6 +158,7 @@ const runRegressionSuite = async () => {
       headers: {
         Origin: 'http://localhost:5173',
         'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
       },
     });
     if (resRefreshGuest.statusCode === 401 && resRefreshGuest.body.message === 'Refresh token missing') {
@@ -205,6 +207,7 @@ const runRegressionSuite = async () => {
       headers: {
         Origin: 'http://localhost:5173',
         'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
         Cookie: `refreshToken=${rawRefresh}`,
       },
     });

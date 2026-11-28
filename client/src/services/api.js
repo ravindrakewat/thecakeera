@@ -7,15 +7,17 @@ export const getApiBaseUrl = () => {
   }
   // Production fallback: automatically connect to live Production API
   if (import.meta.env.PROD) {
-    return import.meta.env.VITE_API_URL || 'https://api.thecakeera.in/api';
+    return 'https://api.thecakeera.in/api';
   }
   // Local development fallback
   return 'http://localhost:5000/api';
 };
 
+// X-Requested-With is required by the API on cookie-authenticated endpoints (CSRF guard).
 const API = axios.create({
   baseURL: getApiBaseUrl(),
   withCredentials: true,
+  headers: { 'X-Requested-With': 'XMLHttpRequest' },
 });
 
 // Request interceptor: Attach JWT Access Token
@@ -57,7 +59,7 @@ const refreshAccessToken = async () => {
         const refreshResponse = await axios.post(
           `${baseURL}/auth/refresh`,
           {},
-          { withCredentials: true }
+          { withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } }
         );
 
         const newToken = refreshResponse.data?.data?.accessToken;

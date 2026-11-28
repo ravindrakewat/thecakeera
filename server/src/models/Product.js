@@ -69,7 +69,7 @@ const productSchema = new mongoose.Schema(
     // Status & Ratings
     isActive: { type: Boolean, default: true, index: true },
     isFeatured: { type: Boolean, default: false, index: true },
-    averageRating: { type: Number, default: 5.0, min: 0, max: 5, index: true },
+    averageRating: { type: Number, default: 0, min: 0, max: 5, index: true },
     reviewCount: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }

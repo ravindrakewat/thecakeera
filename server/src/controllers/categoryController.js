@@ -1,11 +1,13 @@
 const categoryService = require('../services/categoryService');
 const { sendSuccess } = require('../utils/apiResponse');
+const { rewriteFieldMedia } = require('../utils/media');
 
 // Public endpoints
 const getPublicCategories = async (req, res, next) => {
   try {
     const categories = await categoryService.getPublicCategories();
-    return sendSuccess(res, 200, 'Public categories fetched successfully', categories);
+    const data = Array.isArray(categories) ? categories.map((c) => rewriteFieldMedia(c, req, 'categories', 'image')) : categories;
+    return sendSuccess(res, 200, 'Public categories fetched successfully', data);
   } catch (error) {
     next(error);
   }
@@ -17,7 +19,7 @@ const getPublicCategoryBySlug = async (req, res, next) => {
     if (!category) {
       return res.status(404).json({ success: false, message: 'Category not found' });
     }
-    return sendSuccess(res, 200, 'Category details fetched successfully', category);
+    return sendSuccess(res, 200, 'Category details fetched successfully', rewriteFieldMedia(category, req, 'categories', 'image'));
   } catch (error) {
     next(error);
   }

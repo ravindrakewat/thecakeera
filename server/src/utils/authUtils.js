@@ -37,26 +37,47 @@ const hashToken = (token) => {
   return crypto.createHash('sha256').update(token).digest('hex');
 };
 
-const setRefreshCookie = (res, refreshToken) => {
+/**
+ * Refresh-token cookie options.
+ * - COOKIE_SAMESITE: 'lax' (default) works when the site and API share a registrable domain
+ *   (thecakeera.in + api.thecakeera.in). Use 'none' only for a frontend on a different domain;
+ *   that forces Secure.
+ * - COOKIE_DOMAIN: optional, e.g. '.thecakeera.in'.
+ */
+const refreshCookieOptions = () => {
   const isProduction = process.env.NODE_ENV === 'production';
-  res.cookie('refreshToken', refreshToken, {
+  const configured = (process.env.COOKIE_SAMESITE || '').toLowerCase();
+  const sameSite = ['lax', 'strict', 'none'].includes(configured) ? configured : 'lax';
+  const options = {
     httpOnly: true,
-    secure: isProduction,
-    sameSite: isProduction ? 'strict' : 'lax',
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    secure: isProduction || sameSite === 'none',
+    sameSite,
     path: '/api/auth',
-  });
+  };
+  if (process.env.COOKIE_DOMAIN) options.domain = process.env.COOKIE_DOMAIN;
+  return options;
+};
+
+const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+const setRefreshCookie = (res, refreshToken) => {
+  res.cookie('refreshToken', refreshToken, { ...refreshCookieOptions(), maxAge: REFRESH_TTL_MS });
 };
 
 const clearRefreshCookie = (res) => {
-  const isProduction = process.env.NODE_ENV === 'production';
-  res.cookie('refreshToken', '', {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: isProduction ? 'strict' : 'lax',
-    expires: new Date(0),
-    path: '/api/auth',
-  });
+  res.cookie('refreshToken', '', { ...refreshCookieOptions(), expires: new Date(0) });
+};
+
+/**
+ * CSRF guard for cookie-authenticated endpoints (refresh, logout). Browsers only send the
+ * X-Requested-With header from same-origin code or after a CORS preflight that our origin
+ * allowlist approved, so a third-party page can't trigger these requests.
+ */
+const requireXhrHeader = (req, res, next) => {
+  if (req.get('x-requested-with') !== 'XMLHttpRequest') {
+    return res.status(403).json({ success: false, message: 'Missing required request header.' });
+  }
+  next();
 };
 
 module.exports = {
@@ -66,4 +87,7 @@ module.exports = {
   hashToken,
   setRefreshCookie,
   clearRefreshCookie,
+  refreshCookieOptions,
+  requireXhrHeader,
+  REFRESH_TTL_MS,
 };

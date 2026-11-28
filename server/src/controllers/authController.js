@@ -1,4 +1,7 @@
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
+
+const DUMMY_HASH = bcrypt.hashSync('timing-equaliser-not-a-real-password', 10);
 const { User, Session } = require('../models');
 const { sendSuccess } = require('../utils/apiResponse');
 const ApiError = require('../utils/ApiError');
@@ -64,6 +67,8 @@ const loginUser = async (req, res, next) => {
     // Select password explicitly since default select is false
     const user = await User.findOne({ email: normalizedEmail }).select('+password');
     if (!user) {
+      // Spend the same time as a real comparison so response timing doesn't reveal which emails exist.
+      await bcrypt.compare(password, DUMMY_HASH);
       throw new ApiError(401, 'Invalid email or password');
     }
 

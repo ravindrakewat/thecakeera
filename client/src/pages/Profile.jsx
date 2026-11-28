@@ -1,213 +1,283 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { MapPin, Plus, Pencil, Trash2, Package, Heart, Bell, KeyRound, Check } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { authService } from '../services/authService';
+import userService from '../services/userService';
+import { usePageTitle } from '../hooks/useCategories';
 import Breadcrumbs from '../components/layout/Breadcrumbs';
-import ErrorState from '../components/common/ErrorState';
-import { User, MapPin, Plus, Trash2, CheckCircle, LogOut } from 'lucide-react';
+import AddressForm, { formatAddress } from '../components/account/AddressForm';
+import { ConfirmDialog, Field, Modal, Skeleton, ErrorState } from '../components/ui';
+import { errorMessage, formatDate } from '../utils/format';
 
-const Profile = () => {
-  const { user, setUser, logout } = useAuth();
-  const navigate = useNavigate();
-  const [addresses, setAddresses] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
 
-  // Profile form state
-  const [firstName, setFirstName] = useState(user?.firstName || '');
-  const [lastName, setLastName] = useState(user?.lastName || '');
-  const [phone, setPhone] = useState(user?.phone || '');
-  const [profileMsg, setProfileMsg] = useState('');
+const ProfileDetails = ({ user, setUser }) => {
+  const [form, setForm] = useState({ firstName: user.firstName || '', lastName: user.lastName || '', phone: user.phone || '' });
+  const [status, setStatus] = useState({ busy: false, msg: '', error: '' });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const dirty = form.firstName !== user.firstName || form.lastName !== user.lastName || form.phone !== user.phone;
 
-  // Add Address Form state
-  const [showAddAddr, setShowAddAddr] = useState(false);
-  const [newAddr, setNewAddr] = useState({
-    fullName: user?.name || '',
-    phone: user?.phone || '',
-    addressLine1: '',
-    addressLine2: '',
-    city: '',
-    state: '',
-    pincode: '',
-    isDefault: false,
-  });
-
-  const fetchAddresses = async () => {
-    try {
-      setLoading(true);
-      const res = await authService.getAddresses();
-      setAddresses(res.data || []);
-    } catch (err) {
-      console.error('Failed to fetch addresses', err);
-      setError('Unable to load addresses.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchAddresses();
-  }, []);
-
-  const handleUpdateProfile = async (e) => {
+  const save = async (e) => {
     e.preventDefault();
+    setStatus({ busy: true, msg: '', error: '' });
     try {
-      setProfileMsg('');
-      const res = await authService.updateProfile({ firstName, lastName, phone });
+      const res = await authService.updateProfile({ firstName: form.firstName.trim(), lastName: form.lastName.trim(), phone: form.phone.trim() });
       setUser(res.data);
-      setProfileMsg('Profile details updated successfully!');
-      setTimeout(() => setProfileMsg(''), 3000);
+      setStatus({ busy: false, msg: 'Saved', error: '' });
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to update profile');
-    }
-  };
-
-  const handleAddAddress = async (e) => {
-    e.preventDefault();
-    try {
-      await authService.addAddress(newAddr);
-      setShowAddAddr(false);
-      setNewAddr({ fullName: user?.name || '', phone: user?.phone || '', addressLine1: '', addressLine2: '', city: '', state: '', pincode: '', isDefault: false });
-      fetchAddresses();
-    } catch (err) {
-      alert(err.response?.data?.message || 'Failed to add address');
-    }
-  };
-
-  const handleDeleteAddress = async (id) => {
-    if (window.confirm('Are you sure you want to delete this address?')) {
-      try {
-        await authService.deleteAddress(id);
-        fetchAddresses();
-      } catch (err) {
-        alert(err.response?.data?.message || 'Failed to delete address');
-      }
+      setStatus({ busy: false, msg: '', error: errorMessage(err) });
     }
   };
 
   return (
-    <div className="container" style={{ paddingBottom: '4rem' }}>
-      <Breadcrumbs items={[{ label: 'My Profile' }]} />
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <h1 style={{ fontSize: '2rem', color: '#1b4332', margin: 0 }}>My Account &amp; Saved Addresses</h1>
-        <button
-          onClick={async () => {
-            await logout();
-            navigate('/');
-          }}
-          className="btn btn-outline"
-          style={{
-            borderColor: '#dc2626',
-            color: '#dc2626',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.4rem',
-            padding: '0.5rem 1.1rem',
-            borderRadius: '99px',
-            fontSize: '0.85rem',
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
-        >
-          <LogOut size={16} /> Logout
+    <form className="card card-body stack" onSubmit={save} noValidate>
+      <h2 className="card-title">Personal details</h2>
+      <div className="form-grid">
+        <Field label="First name" required>
+          <input className="input" autoComplete="given-name" value={form.firstName} onChange={set('firstName')} />
+        </Field>
+        <Field label="Last name" required>
+          <input className="input" autoComplete="family-name" value={form.lastName} onChange={set('lastName')} />
+        </Field>
+        <Field label="Email" hint="Contact us to change your email address.">
+          <input className="input" value={user.email} readOnly disabled />
+        </Field>
+        <Field label="Mobile number" required>
+          <input className="input" type="tel" inputMode="tel" autoComplete="tel" value={form.phone} onChange={set('phone')} />
+        </Field>
+      </div>
+      {status.error && (
+        <p className="alert alert-danger" role="alert">
+          {status.error}
+        </p>
+      )}
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        {status.msg && !dirty && (
+          <span className="row text-sm" style={{ color: 'var(--color-success)', gap: 4 }} role="status">
+            <Check size={16} /> {status.msg}
+          </span>
+        )}
+        <button type="submit" className="btn btn-primary" disabled={!dirty || status.busy}>
+          {status.busy && <span className="spinner" aria-hidden="true" />} Save changes
         </button>
       </div>
+    </form>
+  );
+};
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '2.5rem' }}>
-        
-        {/* Left Profile Details Form */}
-        <div className="glass-card" style={{ padding: '1.75rem', borderRadius: '20px', backgroundColor: '#ffffff' }}>
-          <h2 style={{ fontSize: '1.25rem', color: '#1b4332', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <User size={20} color="#2d6a4f" /> Personal Information
-          </h2>
+const ChangePassword = ({ onChanged }) => {
+  const [form, setForm] = useState({ currentPassword: '', newPassword: '', confirm: '' });
+  const [errors, setErrors] = useState({});
+  const [serverError, setServerError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-          {profileMsg && (
-            <div style={{ backgroundColor: '#d8f3dc', color: '#1b4332', padding: '0.6rem 1rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <CheckCircle size={16} /> {profileMsg}
-            </div>
-          )}
+  const submit = async (e) => {
+    e.preventDefault();
+    const found = {};
+    if (!form.currentPassword) found.currentPassword = 'Enter your current password';
+    if (!PASSWORD_RULE.test(form.newPassword)) found.newPassword = 'At least 8 characters with upper- and lower-case letters and a number';
+    if (form.confirm !== form.newPassword) found.confirm = 'Passwords don’t match';
+    setErrors(found);
+    if (Object.keys(found).length) return;
+    setBusy(true);
+    setServerError('');
+    try {
+      await authService.changePassword({ currentPassword: form.currentPassword, newPassword: form.newPassword });
+      onChanged();
+    } catch (err) {
+      setServerError(errorMessage(err));
+      setBusy(false);
+    }
+  };
 
-          <form onSubmit={handleUpdateProfile} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <div>
-              <label style={{ fontSize: '0.85rem', color: '#5c6e63', fontWeight: 600 }}>First Name</label>
-              <input type="text" value={firstName} onChange={(e) => setFirstName(e.target.value)} required style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', border: '1px solid #e2e8e4', marginTop: '0.2rem' }} />
-            </div>
+  return (
+    <form className="card card-body stack" onSubmit={submit} noValidate>
+      <h2 className="card-title row" style={{ gap: 8 }}>
+        <KeyRound size={20} aria-hidden="true" /> Password
+      </h2>
+      <p className="text-sm muted">For your security, changing your password signs you out on all devices, including this one.</p>
+      <div className="form-grid">
+        <Field label="Current password" error={errors.currentPassword} className="span-2">
+          <input className="input" type="password" autoComplete="current-password" value={form.currentPassword} onChange={set('currentPassword')} />
+        </Field>
+        <Field label="New password" error={errors.newPassword} hint="At least 8 characters, with upper- and lower-case letters and a number">
+          <input className="input" type="password" autoComplete="new-password" value={form.newPassword} onChange={set('newPassword')} />
+        </Field>
+        <Field label="Confirm new password" error={errors.confirm}>
+          <input className="input" type="password" autoComplete="new-password" value={form.confirm} onChange={set('confirm')} />
+        </Field>
+      </div>
+      {serverError && (
+        <p className="alert alert-danger" role="alert">
+          {serverError}
+        </p>
+      )}
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy && <span className="spinner" aria-hidden="true" />} Change password
+        </button>
+      </div>
+    </form>
+  );
+};
 
-            <div>
-              <label style={{ fontSize: '0.85rem', color: '#5c6e63', fontWeight: 600 }}>Last Name</label>
-              <input type="text" value={lastName} onChange={(e) => setLastName(e.target.value)} required style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', border: '1px solid #e2e8e4', marginTop: '0.2rem' }} />
-            </div>
+const Addresses = () => {
+  const [list, setList] = useState(null);
+  const [error, setError] = useState('');
+  const [editing, setEditing] = useState(null); // null | 'new' | address
+  const [deleting, setDeleting] = useState(null);
+  const [busy, setBusy] = useState(false);
 
-            <div>
-              <label style={{ fontSize: '0.85rem', color: '#5c6e63', fontWeight: 600 }}>Email Address (Non-editable)</label>
-              <input type="email" value={user?.email || ''} disabled style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', border: '1px solid #e2e8e4', backgroundColor: '#f4f6f4', color: '#8e9e94', marginTop: '0.2rem' }} />
-            </div>
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const res = await userService.getAddresses();
+      setList(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      setError(errorMessage(err, 'Could not load your addresses.'));
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
 
-            <div>
-              <label style={{ fontSize: '0.85rem', color: '#5c6e63', fontWeight: 600 }}>Phone Number</label>
-              <input type="text" value={phone} onChange={(e) => setPhone(e.target.value)} required style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', border: '1px solid #e2e8e4', marginTop: '0.2rem' }} />
-            </div>
+  const save = async (values) => {
+    try {
+      if (editing === 'new') await userService.createAddress(values);
+      else await userService.updateAddress(editing._id, values);
+      setEditing(null);
+      await load();
+    } catch (err) {
+      throw new Error(errorMessage(err));
+    }
+  };
 
-            <button type="submit" className="btn btn-primary" style={{ marginTop: '0.5rem' }}>
-              Save Profile Changes
-            </button>
-          </form>
-        </div>
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await userService.deleteAddress(deleting._id);
+      setDeleting(null);
+      await load();
+    } catch (err) {
+      setError(errorMessage(err));
+      setDeleting(null);
+    } finally {
+      setBusy(false);
+    }
+  };
 
-        {/* Right Saved Addresses Section */}
-        <div className="glass-card" style={{ padding: '1.75rem', borderRadius: '20px', backgroundColor: '#ffffff' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-            <h2 style={{ fontSize: '1.25rem', color: '#1b4332', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <MapPin size={20} color="#2d6a4f" /> Saved Addresses
-            </h2>
-            <button onClick={() => setShowAddAddr(!showAddAddr)} className="btn btn-secondary" style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem' }}>
-              <Plus size={14} /> Add New Address
-            </button>
+  return (
+    <section className="card" aria-labelledby="addresses-heading">
+      <div className="card-header">
+        <h2 id="addresses-heading" className="card-title row" style={{ gap: 8 }}>
+          <MapPin size={20} aria-hidden="true" /> Saved addresses
+        </h2>
+        <button type="button" className="btn btn-sm" onClick={() => setEditing('new')}>
+          <Plus size={15} /> Add address
+        </button>
+      </div>
+      <div className="card-body">
+        {error ? (
+          <ErrorState message={error} onRetry={load} />
+        ) : list === null ? (
+          <div className="stack">
+            <Skeleton height={80} />
+            <Skeleton height={80} />
           </div>
-
-          {/* Add Address Form Toggle */}
-          {showAddAddr && (
-            <form onSubmit={handleAddAddress} style={{ backgroundColor: '#f4f6f4', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <h4 style={{ fontSize: '0.95rem', color: '#1b4332' }}>New Delivery Address</h4>
-              <input type="text" placeholder="Full Recipient Name" value={newAddr.fullName} onChange={(e) => setNewAddr({ ...newAddr, fullName: e.target.value })} required style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid #e2e8e4' }} />
-              <input type="text" placeholder="Phone Number" value={newAddr.phone} onChange={(e) => setNewAddr({ ...newAddr, phone: e.target.value })} required style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid #e2e8e4' }} />
-              <input type="text" placeholder="Address Line 1 (House/Flat, Street)" value={newAddr.addressLine1} onChange={(e) => setNewAddr({ ...newAddr, addressLine1: e.target.value })} required style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid #e2e8e4' }} />
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-                <input type="text" placeholder="City" value={newAddr.city} onChange={(e) => setNewAddr({ ...newAddr, city: e.target.value })} required style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid #e2e8e4' }} />
-                <input type="text" placeholder="State" value={newAddr.state} onChange={(e) => setNewAddr({ ...newAddr, state: e.target.value })} required style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid #e2e8e4' }} />
-              </div>
-              <input type="text" placeholder="6-Digit Pincode" value={newAddr.pincode} onChange={(e) => setNewAddr({ ...newAddr, pincode: e.target.value })} required style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid #e2e8e4' }} />
-              <label style={{ fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <input type="checkbox" checked={newAddr.isDefault} onChange={(e) => setNewAddr({ ...newAddr, isDefault: e.target.checked })} />
-                Set as Default Shipping Address
-              </label>
-              <button type="submit" className="btn btn-primary" style={{ padding: '0.5rem' }}>Save Address</button>
-            </form>
-          )}
-
-          {/* Addresses List */}
-          {addresses.length === 0 ? (
-            <p style={{ color: '#8e9e94', fontSize: '0.9rem' }}>No saved addresses found. Click "Add New Address" to save one.</p>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {addresses.map((addr) => (
-                <div key={addr._id} style={{ border: '1px solid #e2e8e4', borderRadius: '12px', padding: '1rem', backgroundColor: addr.isDefault ? '#f4fbf6' : '#ffffff', position: 'relative' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.4rem' }}>
-                    <span style={{ fontWeight: 700, color: '#1b4332' }}>{addr.fullName}</span>
-                    {addr.isDefault && <span style={{ backgroundColor: '#d8f3dc', color: '#1b4332', fontSize: '0.7rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: '99px' }}>DEFAULT</span>}
-                  </div>
-                  <p style={{ fontSize: '0.85rem', color: '#5c6e63', lineHeight: 1.5 }}>
-                    {addr.addressLine1}, {addr.addressLine2 ? `${addr.addressLine2}, ` : ''}{addr.city}, {addr.state} - {addr.pincode}
+        ) : list.length === 0 ? (
+          <p className="muted">No saved addresses yet. Add one to check out faster.</p>
+        ) : (
+          <ul className="address-list">
+            {list.map((a) => (
+              <li key={a._id} className="address-card">
+                <div>
+                  <p className="row" style={{ gap: 8 }}>
+                    <strong>{a.fullName}</strong>
+                    {a.isDefault && <span className="badge badge-gold">Default</span>}
                   </p>
-                  <p style={{ fontSize: '0.8rem', color: '#8e9e94', marginTop: '0.3rem' }}>Phone: {addr.phone}</p>
-                  <button onClick={() => handleDeleteAddress(addr._id)} style={{ position: 'absolute', bottom: '10px', right: '10px', background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer' }} aria-label="Delete address">
-                    <Trash2 size={16} />
+                  <p className="text-sm muted">{formatAddress(a)}</p>
+                  <p className="text-sm muted">Phone: {a.phone}</p>
+                </div>
+                <div className="row" style={{ gap: 4 }}>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(a)} aria-label={`Edit address for ${a.fullName}`}>
+                    <Pencil size={15} /> Edit
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDeleting(a)} aria-label={`Delete address for ${a.fullName}`} style={{ color: 'var(--color-danger)' }}>
+                    <Trash2 size={15} /> Delete
                   </button>
                 </div>
-              ))}
-            </div>
-          )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <Modal open={Boolean(editing)} onClose={() => setEditing(null)} title={editing === 'new' ? 'Add address' : 'Edit address'} size="lg">
+        {editing && <AddressForm initial={editing === 'new' ? undefined : editing} onSubmit={save} onCancel={() => setEditing(null)} />}
+      </Modal>
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title="Delete this address?"
+        message={deleting ? formatAddress(deleting) : ''}
+        confirmLabel="Delete"
+        tone="danger"
+        busy={busy}
+        onConfirm={remove}
+        onCancel={() => setDeleting(null)}
+      />
+    </section>
+  );
+};
+
+const Profile = () => {
+  usePageTitle('My account');
+  const { user, setUser, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const afterPasswordChange = async () => {
+    await logout();
+    navigate('/login', { replace: true, state: { notice: 'Password changed. Please sign in with your new password.' } });
+  };
+
+  return (
+    <div className="container page">
+      <Breadcrumbs items={[{ label: 'My account' }]} />
+      <header className="page-hero" style={{ paddingBottom: 'var(--space-6)' }}>
+        <h1>Hello, {user.firstName}</h1>
+        <p>Member since {formatDate(user.createdAt)}</p>
+      </header>
+
+      <div className="account-layout">
+        <nav className="account-shortcuts" aria-label="Account shortcuts">
+          <Link to="/orders" className="card">
+            <Package size={22} aria-hidden="true" />
+            <span>
+              <strong>My orders</strong>
+              <span className="text-sm muted">Track, pay or cancel</span>
+            </span>
+          </Link>
+          <Link to="/wishlist" className="card">
+            <Heart size={22} aria-hidden="true" />
+            <span>
+              <strong>Wishlist</strong>
+              <span className="text-sm muted">Saved for later</span>
+            </span>
+          </Link>
+          <Link to="/notifications" className="card">
+            <Bell size={22} aria-hidden="true" />
+            <span>
+              <strong>Notifications</strong>
+              <span className="text-sm muted">Order updates</span>
+            </span>
+          </Link>
+        </nav>
+
+        <div className="stack" style={{ '--stack': 'var(--space-5)' }}>
+          <ProfileDetails user={user} setUser={setUser} />
+          <Addresses />
+          <ChangePassword onChanged={afterPasswordChange} />
         </div>
       </div>
     </div>

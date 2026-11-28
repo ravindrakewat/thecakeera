@@ -17,7 +17,7 @@ const { protect, authorizeRoles } = require('../middleware/authMiddleware');
 const { preventCache } = require('../middleware/cacheMiddleware');
 const { validateProfileUpdate } = require('../validators/userValidator');
 const { validateChangePassword } = require('../validators/authValidator');
-const { validateAddress, validateObjectId } = require('../validators/addressValidator');
+const { validateAddress, validateAddressUpdate, validateObjectId } = require('../validators/addressValidator');
 
 // Strict anti-caching for user profile & address endpoints
 router.use(preventCache);
@@ -31,8 +31,8 @@ router.patch('/me/password', protect, validateChangePassword, changePassword);
 router.post(['/me/addresses', '/addresses'], protect, validateAddress, createAddress);
 router.get(['/me/addresses', '/addresses'], protect, getMyAddresses);
 router.get(['/me/addresses/:id', '/addresses/:id'], protect, validateObjectId('id'), getAddressById);
-router.patch(['/me/addresses/:id', '/addresses/:id'], protect, validateObjectId('id'), updateAddress);
-router.put(['/me/addresses/:id', '/addresses/:id'], protect, validateObjectId('id'), updateAddress);
+router.patch(['/me/addresses/:id', '/addresses/:id'], protect, validateObjectId('id'), validateAddressUpdate, updateAddress);
+router.put(['/me/addresses/:id', '/addresses/:id'], protect, validateObjectId('id'), validateAddressUpdate, updateAddress);
 router.delete(['/me/addresses/:id', '/addresses/:id'], protect, validateObjectId('id'), deleteAddress);
 
 // Admin-only User Management

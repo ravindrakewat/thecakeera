@@ -14,13 +14,13 @@ const validateRegister = (req, res, next) => {
   if (!lastName || typeof lastName !== 'string' || lastName.trim().length === 0) {
     errors.push('Last name is required');
   }
-  if (!email || !EMAIL_REGEX.test(email.trim())) {
+  if (typeof email !== 'string' || email.length > 254 || !EMAIL_REGEX.test(email.trim())) {
     errors.push('A valid email address is required');
   }
-  if (!phone || !PHONE_REGEX.test(phone.trim())) {
+  if (typeof phone !== 'string' || !PHONE_REGEX.test(phone.trim())) {
     errors.push('A valid 10-digit phone number starting with 6-9 is required');
   }
-  if (!password || !PASSWORD_REGEX.test(password)) {
+  if (typeof password !== 'string' || password.length > 128 || !PASSWORD_REGEX.test(password)) {
     errors.push('Password must be at least 8 characters long and contain uppercase, lowercase, and a number');
   }
 
@@ -34,10 +34,10 @@ const validateLogin = (req, res, next) => {
   const { email, password } = req.body;
   const errors = [];
 
-  if (!email || !EMAIL_REGEX.test(email.trim())) {
+  if (typeof email !== 'string' || email.length > 254 || !EMAIL_REGEX.test(email.trim())) {
     errors.push('Valid email is required');
   }
-  if (!password) {
+  if (typeof password !== 'string' || !password || password.length > 128) {
     errors.push('Password is required');
   }
 
@@ -49,7 +49,7 @@ const validateLogin = (req, res, next) => {
 
 const validateForgotPassword = (req, res, next) => {
   const { email } = req.body;
-  if (!email || !EMAIL_REGEX.test(email.trim())) {
+  if (typeof email !== 'string' || email.length > 254 || !EMAIL_REGEX.test(email.trim())) {
     return next(new ApiError(400, 'Validation Failure', ['Valid email is required']));
   }
   next();
@@ -59,10 +59,10 @@ const validateResetPassword = (req, res, next) => {
   const { token, password } = req.body;
   const errors = [];
 
-  if (!token || typeof token !== 'string') {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) {
     errors.push('Reset token is required');
   }
-  if (!password || !PASSWORD_REGEX.test(password)) {
+  if (typeof password !== 'string' || password.length > 128 || !PASSWORD_REGEX.test(password)) {
     errors.push('New password must be at least 8 characters long and contain uppercase, lowercase, and a number');
   }
 
@@ -76,10 +76,10 @@ const validateChangePassword = (req, res, next) => {
   const { currentPassword, newPassword } = req.body;
   const errors = [];
 
-  if (!currentPassword) {
+  if (typeof currentPassword !== 'string' || !currentPassword) {
     errors.push('Current password is required');
   }
-  if (!newPassword || !PASSWORD_REGEX.test(newPassword)) {
+  if (typeof newPassword !== 'string' || newPassword.length > 128 || !PASSWORD_REGEX.test(newPassword)) {
     errors.push('New password must be at least 8 characters long and contain uppercase, lowercase, and a number');
   }
 

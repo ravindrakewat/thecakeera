@@ -57,7 +57,7 @@ const seedCakeEra = async () => {
         name: 'Designer & Themed Cakes',
         slug: 'designer-cakes',
         description: 'Opulent double-tiered, customized floral, and edible gold luxury celebration cakes.',
-        image: 'https://images.unsplash.com/photo-1535141192574-5d4897c13136?q=80&w=800',
+        image: 'https://images.unsplash.com/photo-1535254973040-607b474cb50d?q=80&w=800',
         isActive: true,
       },
       {
@@ -122,8 +122,6 @@ const seedCakeEra = async () => {
           { url: 'https://images.unsplash.com/photo-1606890737304-57a1ca8a5b62?q=80&w=800', alt: 'Belgian Chocolate Cake Texture Slice', sortOrder: 1, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 4.9,
-        reviewCount: 48,
       },
       {
         name: 'Classic Red Velvet Cream Cheese Cake',
@@ -149,8 +147,6 @@ const seedCakeEra = async () => {
           { url: 'https://images.unsplash.com/photo-1616541823729-00fe0aacd32c?q=80&w=800', alt: 'Classic Red Velvet Cream Cheese Cake', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 4.9,
-        reviewCount: 36,
       },
       {
         name: 'Royal Golden Floral Tiered Cake',
@@ -176,8 +172,6 @@ const seedCakeEra = async () => {
           { url: 'https://images.unsplash.com/photo-1535254973040-607b474cb50d?q=80&w=800', alt: 'Royal Golden Floral Tiered Cake', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 5.0,
-        reviewCount: 22,
       },
       {
         name: 'Fresh Blueberry Cheesecake Slice (Pack of 2)',
@@ -203,8 +197,6 @@ const seedCakeEra = async () => {
           { url: 'https://images.unsplash.com/photo-1533134242443-d4fd215305ad?q=80&w=800', alt: 'Fresh Blueberry Cheesecake Slice', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 4.8,
-        reviewCount: 31,
       },
       {
         name: 'Assorted Gourmet Cupcake Box (6 Pcs)',
@@ -230,8 +222,6 @@ const seedCakeEra = async () => {
           { url: 'https://images.unsplash.com/photo-1587314168485-3236d6710814?q=80&w=800', alt: 'Assorted Gourmet Cupcake Box', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 4.9,
-        reviewCount: 44,
       },
       {
         name: 'Chunky Roasted Almond & Dark Choco Cookies (300g)',
@@ -257,8 +247,6 @@ const seedCakeEra = async () => {
           { url: 'https://images.unsplash.com/photo-1499636136210-6f4ee915583e?q=80&w=800', alt: 'Chunky Roasted Almond & Dark Choco Cookies', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 4.8,
-        reviewCount: 52,
       },
       {
         name: 'Parisian French Butter Croissants (Pack of 4)',
@@ -284,8 +272,6 @@ const seedCakeEra = async () => {
           { url: 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?q=80&w=800', alt: 'Parisian French Butter Croissants', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: false,
-        averageRating: 4.7,
-        reviewCount: 19,
       },
       {
         name: 'Gooey Fudgy Walnut Brownies (Pack of 4)',
@@ -311,8 +297,6 @@ const seedCakeEra = async () => {
           { url: 'https://images.unsplash.com/photo-1606313564200-e75d5e30476c?q=80&w=800', alt: 'Gooey Fudgy Walnut Brownies', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 4.9,
-        reviewCount: 59,
       },
       {
         name: 'Artisanal Sourdough Country Loaf (500g)',
@@ -338,8 +322,6 @@ const seedCakeEra = async () => {
           { url: 'https://images.unsplash.com/photo-1589367920969-ab8e050bbb04?q=80&w=800', alt: 'Artisanal Sourdough Country Loaf', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: false,
-        averageRating: 4.8,
-        reviewCount: 23,
       },
       {
         name: 'Exotic Fresh Fruit & Alphonso Mango Gateau',
@@ -365,8 +347,6 @@ const seedCakeEra = async () => {
           { url: 'https://images.unsplash.com/photo-1565958011703-44f9829ba187?q=80&w=800', alt: 'Exotic Fresh Fruit & Alphonso Mango Gateau', sortOrder: 0, width: 800, height: 800 }
         ],
         isFeatured: true,
-        averageRating: 4.9,
-        reviewCount: 37,
       },
     ]);
 

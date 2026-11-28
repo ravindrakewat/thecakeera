@@ -1,11 +1,10 @@
-const { createNotification } = require('../services/notificationService');
 const shipmentService = require('../services/shipmentService');
 const invoiceService = require('../services/invoiceService');
 const { recalculateProductRating } = require('../services/reviewService');
+const { adminUpdateOrder } = require('../services/adminOrderService');
 const mongoose = require('mongoose');
 const {
   User,
-  Category,
   Product,
   Order,
   Payment,
@@ -15,9 +14,49 @@ const {
   StoreSettings,
   Shipment,
   Invoice,
+  Session,
 } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { sendSuccess } = require('../utils/apiResponse');
+const {
+  searchTerm,
+  oneOf,
+  parsePagination,
+  paginationMeta,
+  stockStatusFilter,
+  computeStockStatus,
+} = require('../utils/queryHelpers');
+
+const ORDER_STATUSES = [
+  'PAYMENT_PENDING',
+  'PLACED',
+  'CONFIRMED',
+  'PROCESSING',
+  'PACKED',
+  'SHIPPED',
+  'DELIVERED',
+  'CANCELLED',
+  'OUT_OF_STOCK_PENDING_REFUND',
+];
+const PAYMENT_STATUSES = ['PENDING', 'PAID', 'FAILED', 'REFUNDED', 'REFUND_PENDING'];
+
+/** Orders that count as real sales: placed, not cancelled, not awaiting payment, not refunded. */
+const REVENUE_MATCH = {
+  orderStatus: { $nin: ['CANCELLED', 'PAYMENT_PENDING', 'OUT_OF_STOCK_PENDING_REFUND'] },
+  paymentStatus: { $nin: ['REFUNDED', 'REFUND_PENDING', 'FAILED'] },
+};
+
+const LOW_STOCK_FILTER = stockStatusFilter('LOW_STOCK');
+const OUT_OF_STOCK_FILTER = stockStatusFilter('OUT_OF_STOCK');
+const ATTENTION_STOCK_FILTER = {
+  trackInventory: { $ne: false },
+  $expr: { $lte: ['$stockQuantity', { $ifNull: ['$lowStockThreshold', 5] }] },
+};
+
+const withStockStatus = (p) => ({ ...p, stockStatus: computeStockStatus(p) });
+
+const toObjectIdOrNull = (value) =>
+  typeof value === 'string' && mongoose.Types.ObjectId.isValid(value) ? new mongoose.Types.ObjectId(value) : null;
 
 // 1. Dashboard Overview Metrics
 const getDashboardMetrics = async (req, res, next) => {
@@ -25,6 +64,8 @@ const getDashboardMetrics = async (req, res, next) => {
     const [
       totalOrders,
       pendingOrders,
+      awaitingPayment,
+      refundsPending,
       totalCustomers,
       totalProducts,
       lowStockCount,
@@ -32,37 +73,38 @@ const getDashboardMetrics = async (req, res, next) => {
       recentOrders,
       lowStockProducts,
     ] = await Promise.all([
-      Order.countDocuments({ orderStatus: { $ne: 'CANCELLED' } }),
-      Order.countDocuments({ orderStatus: { $in: ['PLACED', 'PAYMENT_PENDING', 'PROCESSING'] } }),
+      Order.countDocuments(REVENUE_MATCH),
+      Order.countDocuments({ orderStatus: { $in: ['PLACED', 'CONFIRMED', 'PROCESSING', 'PACKED'] } }),
+      Order.countDocuments({ orderStatus: 'PAYMENT_PENDING' }),
+      Order.countDocuments({ paymentStatus: 'REFUND_PENDING' }),
       User.countDocuments({ role: { $ne: 'admin' } }),
       Product.countDocuments({ isActive: true }),
-      Product.countDocuments({ trackInventory: true, stockQuantity: { $lte: 5 } }),
-      Order.aggregate([
-        { $match: { $or: [{ paymentStatus: 'PAID' }, { orderStatus: { $in: ['CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED'] } }] } },
-        { $group: { _id: null, total: { $sum: '$grandTotal' } } },
-      ]),
+      Product.countDocuments(ATTENTION_STOCK_FILTER),
+      Order.aggregate([{ $match: REVENUE_MATCH }, { $group: { _id: null, total: { $sum: '$grandTotal' } } }]),
       Order.find()
+        .select('orderNumber user grandTotal orderStatus paymentStatus paymentMethod createdAt shippingAddress.fullName')
         .sort({ createdAt: -1 })
         .limit(10)
         .populate('user', 'firstName lastName email')
         .lean(),
-      Product.find({ trackInventory: true, stockQuantity: { $lte: 5 } })
-        .select('name sku stockQuantity stockStatus sellingPrice')
+      Product.find(ATTENTION_STOCK_FILTER)
+        .select('name sku stockQuantity lowStockThreshold trackInventory sellingPrice')
+        .sort({ stockQuantity: 1 })
         .limit(5)
         .lean(),
     ]);
 
-    const totalRevenue = revenueResult.length > 0 ? revenueResult[0].total : 0;
-
     return sendSuccess(res, 200, 'Dashboard metrics fetched successfully', {
       totalOrders,
       pendingOrders,
+      awaitingPayment,
+      refundsPending,
       totalCustomers,
       totalProducts,
       lowStockProducts: lowStockCount,
-      totalRevenue,
+      totalRevenue: revenueResult.length > 0 ? revenueResult[0].total : 0,
       recentOrders,
-      lowStockAlerts: lowStockProducts,
+      lowStockAlerts: lowStockProducts.map(withStockStatus),
     });
   } catch (error) {
     next(error);
@@ -72,25 +114,17 @@ const getDashboardMetrics = async (req, res, next) => {
 // 2. Dashboard Revenue Trend Aggregation
 const getRevenueTrend = async (req, res, next) => {
   try {
-    const period = req.query.period || '30d';
-    let days = 30;
-    if (period === '7d') days = 7;
-    if (period === '90d') days = 90;
-    if (period === '1y') days = 365;
+    const daysByPeriod = { '7d': 7, '30d': 30, '90d': 90, '1y': 365 };
+    const days = daysByPeriod[req.query.period] || 30;
 
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
     const trend = await Order.aggregate([
-      {
-        $match: {
-          createdAt: { $gte: startDate },
-          $or: [{ paymentStatus: 'PAID' }, { orderStatus: { $in: ['CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED'] } }],
-        },
-      },
+      { $match: { ...REVENUE_MATCH, createdAt: { $gte: startDate } } },
       {
         $group: {
-          _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+          _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } },
           revenue: { $sum: '$grandTotal' },
           orders: { $sum: 1 },
         },
@@ -107,42 +141,66 @@ const getRevenueTrend = async (req, res, next) => {
 // 3. Admin Product Listing
 const getAdminProducts = async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 20));
-    const skip = (page - 1) * limit;
+    const { page, limit, skip } = parsePagination(req.query);
+    const conditions = [];
+    const search = searchTerm(req.query.search);
+    if (search) {
+      conditions.push({
+        $or: [
+          { name: { $regex: search, $options: 'i' } },
+          { sku: { $regex: search, $options: 'i' } },
+          { slug: { $regex: search, $options: 'i' } },
+        ],
+      });
+    }
+    const categoryId = toObjectIdOrNull(req.query.category);
+    if (categoryId) conditions.push({ category: categoryId });
+    if (req.query.status === 'active') conditions.push({ isActive: true });
+    if (req.query.status === 'inactive') conditions.push({ isActive: false });
+    const stock = stockStatusFilter(req.query.stockStatus);
+    if (stock) conditions.push(stock);
+    const filter = conditions.length ? { $and: conditions } : {};
 
-    const filter = {};
-    if (req.query.search) {
-      filter[$or] = [
-        { name: { $regex: req.query.search, $options: 'i' } },
-        { sku: { $regex: req.query.search, $options: 'i' } },
-        { slug: { $regex: req.query.search, $options: 'i' } },
-      ];
-    }
-    if (req.query.category) {
-      filter.category = req.query.category;
-    }
-    if (req.query.status) {
-      if (req.query.status === 'active') filter.isActive = true;
-      if (req.query.status === 'inactive') filter.isActive = false;
-    }
+    const sortMap = {
+      newest: { createdAt: -1 },
+      oldest: { createdAt: 1 },
+      name: { name: 1 },
+      priceLow: { sellingPrice: 1 },
+      priceHigh: { sellingPrice: -1 },
+      stockLow: { stockQuantity: 1 },
+    };
+    const sort = sortMap[req.query.sort] || sortMap.newest;
 
     const [products, total] = await Promise.all([
       Product.find(filter)
+        // Large media fields (gallery, promo images, descriptions) are not needed in the table.
+        .select('name slug sku thumbnail images category mrp sellingPrice stockQuantity lowStockThreshold trackInventory isActive isFeatured averageRating reviewCount createdAt')
+        .slice('images', 1)
         .populate('category', 'name slug')
-        .sort({ createdAt: -1 })
+        .sort(sort)
         .skip(skip)
         .limit(limit)
         .lean(),
       Product.countDocuments(filter),
     ]);
 
-    return sendSuccess(res, 200, 'Admin products fetched successfully', products, {
-      total,
-      page,
-      limit,
-      pages: Math.ceil(total / limit),
-    });
+    return sendSuccess(res, 200, 'Admin products fetched successfully', products.map(withStockStatus), paginationMeta(total, page, limit));
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Full product document for the admin edit form (includes cost price and all media).
+const getAdminProductDetail = async (req, res, next) => {
+  try {
+    if (!toObjectIdOrNull(req.params.id)) throw new ApiError(400, 'Invalid product id.');
+    const product = await Product.findById(req.params.id)
+      .select('+costPrice')
+      .populate('category', 'name slug')
+      .populate('subCategory', 'name slug')
+      .lean();
+    if (!product) throw new ApiError(404, 'Product not found');
+    return sendSuccess(res, 200, 'Product fetched successfully', withStockStatus(product));
   } catch (error) {
     next(error);
   }
@@ -151,39 +209,27 @@ const getAdminProducts = async (req, res, next) => {
 // 4. Admin Inventory Management List
 const getAdminInventory = async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 20));
-    const skip = (page - 1) * limit;
-
-    const filter = {};
-    if (req.query.search) {
-      filter[$or] = [
-        { name: { $regex: req.query.search, $options: 'i' } },
-        { sku: { $regex: req.query.search, $options: 'i' } },
-      ];
+    const { page, limit, skip } = parsePagination(req.query);
+    const conditions = [];
+    const search = searchTerm(req.query.search);
+    if (search) {
+      conditions.push({ $or: [{ name: { $regex: search, $options: 'i' } }, { sku: { $regex: search, $options: 'i' } }] });
     }
-    if (req.query.status) {
-      if (req.query.status === 'IN_STOCK') filter.stockStatus = 'IN_STOCK';
-      if (req.query.status === 'LOW_STOCK') filter.stockStatus = 'LOW_STOCK';
-      if (req.query.status === 'OUT_OF_STOCK') filter.stockStatus = 'OUT_OF_STOCK';
-    }
+    const stock = stockStatusFilter(req.query.status);
+    if (stock) conditions.push(stock);
+    const filter = conditions.length ? { $and: conditions } : {};
 
     const [inventory, total] = await Promise.all([
       Product.find(filter)
-        .select('name sku stockQuantity lowStockThreshold stockStatus trackInventory sellingPrice')
-        .sort({ stockQuantity: 1 })
+        .select('name sku thumbnail stockQuantity lowStockThreshold trackInventory sellingPrice isActive')
+        .sort({ stockQuantity: 1, name: 1 })
         .skip(skip)
         .limit(limit)
         .lean(),
       Product.countDocuments(filter),
     ]);
 
-    return sendSuccess(res, 200, 'Inventory list fetched successfully', inventory, {
-      total,
-      page,
-      limit,
-      pages: Math.ceil(total / limit),
-    });
+    return sendSuccess(res, 200, 'Inventory list fetched successfully', inventory.map(withStockStatus), paginationMeta(total, page, limit));
   } catch (error) {
     next(error);
   }
@@ -193,36 +239,29 @@ const getAdminInventory = async (req, res, next) => {
 const updateAdminInventory = async (req, res, next) => {
   try {
     const { id } = req.params;
+    if (!toObjectIdOrNull(id)) throw new ApiError(400, 'Invalid product id.');
     const { stockQuantity, lowStockThreshold } = req.body;
 
-    const parsedStock = parseInt(stockQuantity);
-    if (isNaN(parsedStock) || parsedStock < 0) {
-      throw new ApiError(400, 'Stock quantity must be a non-negative integer.');
+    const parsedStock = Number(stockQuantity);
+    if (!Number.isInteger(parsedStock) || parsedStock < 0 || parsedStock > 1000000) {
+      throw new ApiError(400, 'Stock quantity must be a non-negative whole number.');
     }
 
-    const product = await Product.findById(id);
-    if (!product) {
-      throw new ApiError(404, 'Product not found');
-    }
-
-    product.stockQuantity = parsedStock;
+    const update = { stockQuantity: parsedStock };
     if (lowStockThreshold !== undefined) {
-      product.lowStockThreshold = Math.max(0, parseInt(lowStockThreshold) || 5);
-    }
-
-    // Update stockStatus
-    if (product.trackInventory) {
-      if (product.stockQuantity <= 0) {
-        product.stockStatus = 'OUT_OF_STOCK';
-      } else if (product.stockQuantity <= product.lowStockThreshold) {
-        product.stockStatus = 'LOW_STOCK';
-      } else {
-        product.stockStatus = 'IN_STOCK';
+      const parsedThreshold = Number(lowStockThreshold);
+      if (!Number.isInteger(parsedThreshold) || parsedThreshold < 0) {
+        throw new ApiError(400, 'Low-stock threshold must be a non-negative whole number.');
       }
+      update.lowStockThreshold = parsedThreshold;
     }
 
-    await product.save();
-    return sendSuccess(res, 200, 'Inventory stock updated successfully', product);
+    const product = await Product.findByIdAndUpdate(id, { $set: update }, { new: true, runValidators: true })
+      .select('name sku stockQuantity lowStockThreshold trackInventory sellingPrice isActive')
+      .lean();
+    if (!product) throw new ApiError(404, 'Product not found');
+
+    return sendSuccess(res, 200, 'Inventory stock updated successfully', withStockStatus(product));
   } catch (error) {
     next(error);
   }
@@ -231,41 +270,42 @@ const updateAdminInventory = async (req, res, next) => {
 // 5. Admin Orders Listing
 const getAdminOrders = async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 20));
-    const skip = (page - 1) * limit;
-
+    const { page, limit, skip } = parsePagination(req.query);
     const filter = {};
-    if (req.query.search) {
-      filter[$or] = [
-        { orderNumber: { $regex: req.query.search, $options: 'i' } },
-        { 'shippingAddress.fullName': { $regex: req.query.search, $options: 'i' } },
-        { 'shippingAddress.phone': { $regex: req.query.search, $options: 'i' } },
+    const search = searchTerm(req.query.search);
+    if (search) {
+      filter.$or = [
+        { orderNumber: { $regex: search, $options: 'i' } },
+        { 'shippingAddress.fullName': { $regex: search, $options: 'i' } },
+        { 'shippingAddress.phone': { $regex: search, $options: 'i' } },
       ];
     }
-    if (req.query.orderStatus) {
-      filter.orderStatus = req.query.orderStatus;
-    }
-    if (req.query.paymentStatus) {
-      filter.paymentStatus = req.query.paymentStatus;
-    }
+    const orderStatus = oneOf(req.query.orderStatus, ORDER_STATUSES);
+    if (orderStatus) filter.orderStatus = orderStatus;
+    const paymentStatus = oneOf(req.query.paymentStatus, PAYMENT_STATUSES);
+    if (paymentStatus) filter.paymentStatus = paymentStatus;
+    const paymentMethod = oneOf(req.query.paymentMethod, ['ONLINE', 'COD']);
+    if (paymentMethod) filter.paymentMethod = paymentMethod;
+
+    const sortMap = {
+      newest: { createdAt: -1 },
+      oldest: { createdAt: 1 },
+      totalHigh: { grandTotal: -1 },
+      totalLow: { grandTotal: 1 },
+    };
 
     const [orders, total] = await Promise.all([
       Order.find(filter)
+        .select('-idempotencyKey -billingAddress -items.hsnCode -items.gstRate -items.taxInclusive')
         .populate('user', 'firstName lastName email phone')
-        .sort({ createdAt: -1 })
+        .sort(sortMap[req.query.sort] || sortMap.newest)
         .skip(skip)
         .limit(limit)
         .lean(),
       Order.countDocuments(filter),
     ]);
 
-    return sendSuccess(res, 200, 'Admin orders fetched successfully', orders, {
-      total,
-      page,
-      limit,
-      pages: Math.ceil(total / limit),
-    });
+    return sendSuccess(res, 200, 'Admin orders fetched successfully', orders, paginationMeta(total, page, limit));
   } catch (error) {
     next(error);
   }
@@ -275,95 +315,31 @@ const getAdminOrders = async (req, res, next) => {
 const getAdminOrderDetail = async (req, res, next) => {
   try {
     const { orderNumber } = req.params;
-    const order = await Order.findOne({ orderNumber }).populate('user', 'firstName lastName email phone').lean();
+    const order = await Order.findOne({ orderNumber: String(orderNumber).toUpperCase() })
+      .select('-idempotencyKey')
+      .populate('user', 'firstName lastName email phone')
+      .lean();
     if (!order) {
       throw new ApiError(404, 'Order not found');
     }
 
     const [payment, shipment, invoice] = await Promise.all([
-      Payment.findOne({ order: order._id }).lean(),
+      Payment.findOne({ order: order._id }).sort({ createdAt: -1 }).select('-providerSignature').lean(),
       Shipment.findOne({ order: order._id }).lean(),
       Invoice.findOne({ order: order._id }).lean(),
     ]);
 
-    return sendSuccess(res, 200, 'Order details fetched successfully', {
-      order,
-      payment,
-      shipment,
-      invoice,
-    });
+    return sendSuccess(res, 200, 'Order details fetched successfully', { order, payment, shipment, invoice });
   } catch (error) {
     next(error);
   }
 };
 
-// Update Admin Order Status
+// Update Admin Order Status: all business rules live in adminOrderService
 const updateAdminOrderStatus = async (req, res, next) => {
   try {
-    const { orderNumber } = req.params;
-    const { orderStatus, paymentStatus } = req.body;
-
-    const allowedStatuses = [
-      'PAYMENT_PENDING',
-      'PLACED',
-      'CONFIRMED',
-      'PROCESSING',
-      'PACKED',
-      'SHIPPED',
-      'DELIVERED',
-      'CANCELLED',
-    ];
-    if (orderStatus && !allowedStatuses.includes(orderStatus)) {
-      throw new ApiError(400, 'Invalid orderStatus: ' + orderStatus);
-    }
-
-    const order = await Order.findOne({ orderNumber });
-    if (!order) {
-      throw new ApiError(404, 'Order not found');
-    }
-
-    // State transition guard: Shipped or delivered orders cannot be cancelled
-    if (orderStatus === 'CANCELLED' && ['SHIPPED', 'DELIVERED'].includes(order.orderStatus)) {
-      throw new ApiError(400, `Cannot cancel an order that is already ${order.orderStatus}.`);
-    }
-
-    // State transition guard: Delivered orders cannot revert to previous states
-    if (order.orderStatus === 'DELIVERED' && orderStatus && orderStatus !== 'DELIVERED') {
-      throw new ApiError(400, 'Delivered orders cannot be transitioned to another status.');
-    }
-
-    // Payment security: Admins cannot arbitrarily mark Razorpay (ONLINE) orders as PAID without verified gateway completion
-    if (paymentStatus === 'PAID' && order.paymentMethod === 'ONLINE' && order.paymentStatus !== 'PAID') {
-      throw new ApiError(400, 'Online payments cannot be manually marked as paid. Must be verified through payment gateway.');
-    }
-
-    if (orderStatus) order.orderStatus = orderStatus;
-    if (paymentStatus && ['PENDING', 'PAID', 'FAILED', 'REFUNDED'].includes(paymentStatus)) {
-      order.paymentStatus = paymentStatus;
-    }
-
-    await order.save();
-    if (orderStatus) {
-      const notifMap = {
-        CONFIRMED: { title: 'Order Confirmed', message: 'Your order #' + order.orderNumber + ' has been confirmed.', type: 'ORDER_CONFIRMED' },
-        PROCESSING: { title: 'Order Processing', message: 'Your order #' + order.orderNumber + ' is being prepared.', type: 'ORDER_PROCESSING' },
-        PACKED: { title: 'Order Packed', message: 'Your order #' + order.orderNumber + ' has been packed.', type: 'ORDER_PACKED' },
-        SHIPPED: { title: 'Order Shipped', message: 'Your order #' + order.orderNumber + ' has been shipped!', type: 'ORDER_SHIPPED' },
-        DELIVERED: { title: 'Order Delivered', message: 'Your order #' + order.orderNumber + ' has been delivered. Thank you!', type: 'ORDER_DELIVERED' },
-        CANCELLED: { title: 'Order Cancelled', message: 'Your order #' + order.orderNumber + ' has been cancelled.', type: 'ORDER_CANCELLED' },
-      };
-      if (notifMap[orderStatus]) {
-        await createNotification({
-          user: order.user,
-          title: notifMap[orderStatus].title,
-          message: notifMap[orderStatus].message,
-          type: notifMap[orderStatus].type,
-          order: order._id,
-          orderNumber: order.orderNumber,
-          referenceId: orderStatus + '_' + order.orderNumber,
-        });
-      }
-    }
+    const { orderStatus, paymentStatus, reason } = req.body;
+    const order = await adminUpdateOrder(req.params.orderNumber, { orderStatus, paymentStatus, reason });
     return sendSuccess(res, 200, 'Order status updated successfully', order);
   } catch (error) {
     next(error);
@@ -373,31 +349,43 @@ const updateAdminOrderStatus = async (req, res, next) => {
 // 6. Admin Customer Management
 const getAdminCustomers = async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 20));
-    const skip = (page - 1) * limit;
-
+    const { page, limit, skip } = parsePagination(req.query);
     const filter = { role: { $ne: 'admin' } };
-    if (req.query.search) {
-      filter[$or] = [
-        { firstName: { $regex: req.query.search, $options: 'i' } },
-        { lastName: { $regex: req.query.search, $options: 'i' } },
-        { email: { $regex: req.query.search, $options: 'i' } },
-        { phone: { $regex: req.query.search, $options: 'i' } },
+    const search = searchTerm(req.query.search);
+    if (search) {
+      filter.$or = [
+        { firstName: { $regex: search, $options: 'i' } },
+        { lastName: { $regex: search, $options: 'i' } },
+        { email: { $regex: search, $options: 'i' } },
+        { phone: { $regex: search, $options: 'i' } },
       ];
     }
+    if (req.query.status === 'active') filter.isActive = true;
+    if (req.query.status === 'inactive') filter.isActive = false;
 
     const [users, total] = await Promise.all([
-      User.find(filter).select('-password').sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      User.find(filter)
+        .select('firstName lastName name email phone role isActive isVerified createdAt')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
       User.countDocuments(filter),
     ]);
 
-    return sendSuccess(res, 200, 'Customers fetched successfully', users, {
-      total,
-      page,
-      limit,
-      pages: Math.ceil(total / limit),
-    });
+    // Order count and lifetime value per customer on this page, in one aggregation.
+    const stats = await Order.aggregate([
+      { $match: { user: { $in: users.map((u) => u._id) }, ...REVENUE_MATCH } },
+      { $group: { _id: '$user', orderCount: { $sum: 1 }, totalSpent: { $sum: '$grandTotal' } } },
+    ]);
+    const statsByUser = new Map(stats.map((s) => [String(s._id), s]));
+    const data = users.map((u) => ({
+      ...u,
+      orderCount: statsByUser.get(String(u._id))?.orderCount || 0,
+      totalSpent: statsByUser.get(String(u._id))?.totalSpent || 0,
+    }));
+
+    return sendSuccess(res, 200, 'Customers fetched successfully', data, paginationMeta(total, page, limit));
   } catch (error) {
     next(error);
   }
@@ -407,12 +395,17 @@ const getAdminCustomers = async (req, res, next) => {
 const getAdminCustomerDetail = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const user = await User.findById(id).select('-password').lean();
+    if (!toObjectIdOrNull(id)) throw new ApiError(400, 'Invalid customer id.');
+    const user = await User.findById(id).select('-password -passwordResetTokenHash -passwordResetExpiresAt').lean();
     if (!user) {
       throw new ApiError(404, 'Customer not found');
     }
 
-    const orders = await Order.find({ user: id }).sort({ createdAt: -1 }).lean();
+    const orders = await Order.find({ user: id })
+      .select('orderNumber grandTotal orderStatus paymentStatus paymentMethod createdAt items.name items.quantity')
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
     return sendSuccess(res, 200, 'Customer details fetched successfully', { customer: user, orders });
   } catch (error) {
     next(error);
@@ -423,26 +416,96 @@ const getAdminCustomerDetail = async (req, res, next) => {
 const toggleCustomerStatus = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const user = await User.findById(id);
-    if (!user) {
-      throw new ApiError(404, 'Customer not found');
+    if (!toObjectIdOrNull(id)) throw new ApiError(400, 'Invalid customer id.');
+    if (String(id) === String(req.user._id)) {
+      throw new ApiError(400, 'You cannot change the status of your own account.');
     }
+    if (req.body.isActive !== undefined && typeof req.body.isActive !== 'boolean') {
+      throw new ApiError(400, 'isActive must be true or false.');
+    }
+
+    const user = await User.findById(id);
+    if (!user) throw new ApiError(404, 'Customer not found');
+    if (user.role === 'admin') throw new ApiError(403, 'Admin accounts cannot be deactivated here.');
 
     user.isActive = req.body.isActive !== undefined ? req.body.isActive : !user.isActive;
     await user.save();
-    return sendSuccess(res, 200, 'Customer status updated successfully', {
-      _id: user._id,
-      isActive: user.isActive,
-    });
+
+    // A deactivated account is signed out everywhere immediately.
+    if (!user.isActive) {
+      await Session.updateMany({ user: user._id, isRevoked: false }, { $set: { isRevoked: true } });
+    }
+
+    return sendSuccess(res, 200, 'Customer status updated successfully', { _id: user._id, isActive: user.isActive });
   } catch (error) {
     next(error);
   }
 };
 
 // 7. Coupon Management APIs
+const COUPON_FIELDS = [
+  'code',
+  'discountType',
+  'discountAmount',
+  'minPurchaseAmount',
+  'maxDiscountAmount',
+  'expiryDate',
+  'usageLimit',
+  'userUsageLimit',
+  'isActive',
+];
+
+/** Validate and normalise coupon input. `partial` allows updates that omit required fields. */
+const parseCouponInput = (body, { partial = false } = {}) => {
+  const data = {};
+  const errors = [];
+  for (const key of COUPON_FIELDS) {
+    if (body[key] !== undefined) data[key] = body[key];
+  }
+
+  if (data.code !== undefined) {
+    if (typeof data.code !== 'string' || !/^[A-Za-z0-9_-]{3,30}$/.test(data.code.trim())) {
+      errors.push('Code must be 3–30 letters, numbers, dashes or underscores.');
+    } else data.code = data.code.trim().toUpperCase();
+  } else if (!partial) errors.push('Code is required.');
+
+  if (data.discountType !== undefined && !['percentage', 'fixed'].includes(data.discountType)) {
+    errors.push('Discount type must be percentage or fixed.');
+  }
+
+  const numeric = ['discountAmount', 'minPurchaseAmount', 'maxDiscountAmount', 'usageLimit', 'userUsageLimit'];
+  for (const key of numeric) {
+    if (data[key] === undefined || data[key] === '') {
+      if (data[key] === '') delete data[key];
+      continue;
+    }
+    const n = Number(data[key]);
+    if (!Number.isFinite(n) || n < 0) errors.push(`${key} must be a non-negative number.`);
+    else data[key] = n;
+  }
+  if (data.discountAmount === undefined && !partial) errors.push('Discount amount is required.');
+  if (data.discountAmount !== undefined && data.discountAmount <= 0) errors.push('Discount amount must be greater than 0.');
+  const type = data.discountType || (partial ? undefined : 'percentage');
+  if (type === 'percentage' && data.discountAmount > 100) errors.push('A percentage discount cannot exceed 100.');
+  for (const key of ['usageLimit', 'userUsageLimit']) {
+    if (data[key] !== undefined && !Number.isInteger(data[key])) errors.push(`${key} must be a whole number.`);
+  }
+
+  if (data.expiryDate !== undefined) {
+    const d = new Date(data.expiryDate);
+    if (Number.isNaN(d.getTime())) errors.push('Expiry date is invalid.');
+    else data.expiryDate = d;
+  } else if (!partial) errors.push('Expiry date is required.');
+
+  if (data.isActive !== undefined && typeof data.isActive !== 'boolean') errors.push('isActive must be true or false.');
+
+  if (errors.length) throw new ApiError(400, 'Coupon validation failed', errors);
+  return data;
+};
+
 const getAdminCoupons = async (req, res, next) => {
   try {
-    const coupons = await Coupon.find().sort({ createdAt: -1 }).lean();
+    const coupons = await Coupon.find().select('-usedBy').sort({ createdAt: -1 }).lean();
     return sendSuccess(res, 200, 'Coupons fetched successfully', coupons);
   } catch (error) {
     next(error);
@@ -451,19 +514,14 @@ const getAdminCoupons = async (req, res, next) => {
 
 const createAdminCoupon = async (req, res, next) => {
   try {
-    const { code, discountType, discountAmount, minPurchaseAmount, maxDiscountAmount, expiryDate, usageLimit } = req.body;
-    if (!code || !discountAmount || !expiryDate) {
-      throw new ApiError(400, 'Code, discountAmount, and expiryDate are required.');
-    }
-
+    const data = parseCouponInput(req.body);
     const coupon = await Coupon.create({
-      code: code.toUpperCase(),
-      discountType: discountType || 'percentage',
-      discountAmount,
-      minPurchaseAmount: minPurchaseAmount || 0,
-      maxDiscountAmount: maxDiscountAmount || 0,
-      expiryDate,
-      usageLimit: usageLimit || 100,
+      discountType: 'percentage',
+      minPurchaseAmount: 0,
+      maxDiscountAmount: 0,
+      usageLimit: 100,
+      userUsageLimit: 0,
+      ...data,
     });
     return sendSuccess(res, 201, 'Coupon created successfully', coupon);
   } catch (error) {
@@ -474,7 +532,9 @@ const createAdminCoupon = async (req, res, next) => {
 const updateAdminCoupon = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const coupon = await Coupon.findByIdAndUpdate(id, req.body, { new: true });
+    if (!toObjectIdOrNull(id)) throw new ApiError(400, 'Invalid coupon id.');
+    const data = parseCouponInput(req.body, { partial: true });
+    const coupon = await Coupon.findByIdAndUpdate(id, { $set: data }, { new: true, runValidators: true }).select('-usedBy');
     if (!coupon) throw new ApiError(404, 'Coupon not found');
     return sendSuccess(res, 200, 'Coupon updated successfully', coupon);
   } catch (error) {
@@ -485,7 +545,9 @@ const updateAdminCoupon = async (req, res, next) => {
 const deleteAdminCoupon = async (req, res, next) => {
   try {
     const { id } = req.params;
-    await Coupon.findByIdAndDelete(id);
+    if (!toObjectIdOrNull(id)) throw new ApiError(400, 'Invalid coupon id.');
+    const deleted = await Coupon.findByIdAndDelete(id);
+    if (!deleted) throw new ApiError(404, 'Coupon not found');
     return sendSuccess(res, 200, 'Coupon deleted successfully');
   } catch (error) {
     next(error);
@@ -495,12 +557,24 @@ const deleteAdminCoupon = async (req, res, next) => {
 // 8. Review Moderation APIs
 const getAdminReviews = async (req, res, next) => {
   try {
-    const reviews = await Review.find()
-      .populate('product', 'name slug')
-      .populate('user', 'firstName lastName email')
-      .sort({ createdAt: -1 })
-      .lean();
-    return sendSuccess(res, 200, 'Reviews fetched successfully', reviews);
+    const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 25, maxLimit: 100 });
+    const filter = {};
+    const status = oneOf(req.query.status, ['Pending', 'Approved', 'Rejected']);
+    if (status) filter.status = status;
+    const search = searchTerm(req.query.search);
+    if (search) filter.$or = [{ comment: { $regex: search, $options: 'i' } }, { title: { $regex: search, $options: 'i' } }, { name: { $regex: search, $options: 'i' } }];
+
+    const [reviews, total] = await Promise.all([
+      Review.find(filter)
+        .populate('product', 'name slug thumbnail')
+        .populate('user', 'firstName lastName email')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Review.countDocuments(filter),
+    ]);
+    return sendSuccess(res, 200, 'Reviews fetched successfully', reviews, paginationMeta(total, page, limit));
   } catch (error) {
     next(error);
   }
@@ -509,17 +583,15 @@ const getAdminReviews = async (req, res, next) => {
 const updateReviewStatus = async (req, res, next) => {
   try {
     const { id } = req.params;
+    if (!toObjectIdOrNull(id)) throw new ApiError(400, 'Invalid review id.');
     const { status } = req.body;
     if (!['Pending', 'Approved', 'Rejected'].includes(status)) {
       throw new ApiError(400, 'Status must be Pending, Approved, or Rejected');
     }
 
-    const review = await Review.findByIdAndUpdate(id, { status }, { new: true });
+    const review = await Review.findByIdAndUpdate(id, { $set: { status } }, { new: true });
     if (!review) throw new ApiError(404, 'Review not found');
-
-    if (review.product) {
-      await recalculateProductRating(review.product);
-    }
+    if (review.product) await recalculateProductRating(review.product);
 
     return sendSuccess(res, 200, 'Review status updated successfully', review);
   } catch (error) {
@@ -530,10 +602,10 @@ const updateReviewStatus = async (req, res, next) => {
 const deleteAdminReview = async (req, res, next) => {
   try {
     const { id } = req.params;
+    if (!toObjectIdOrNull(id)) throw new ApiError(400, 'Invalid review id.');
     const review = await Review.findByIdAndDelete(id);
-    if (review && review.product) {
-      await recalculateProductRating(review.product);
-    }
+    if (!review) throw new ApiError(404, 'Review not found');
+    if (review.product) await recalculateProductRating(review.product);
     return sendSuccess(res, 200, 'Review deleted successfully');
   } catch (error) {
     next(error);
@@ -541,6 +613,40 @@ const deleteAdminReview = async (req, res, next) => {
 };
 
 // 9. Banner Management APIs
+const isSafeImageUrl = (url) =>
+  typeof url === 'string' && (/^https?:\/\//i.test(url) || /^data:image\/(png|jpe?g|webp|gif|avif);base64,/i.test(url) || url.startsWith('/'));
+const isSafeLinkUrl = (url) => typeof url === 'string' && (/^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//')));
+
+const parseBannerInput = (body, { partial = false } = {}) => {
+  const data = {};
+  const errors = [];
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string' || !body.title.trim()) errors.push('Title is required.');
+    else data.title = body.title.trim().slice(0, 150);
+  } else if (!partial) errors.push('Title is required.');
+  if (body.subtitle !== undefined) data.subtitle = typeof body.subtitle === 'string' ? body.subtitle.slice(0, 300) : '';
+  if (body.imageUrl !== undefined) {
+    if (!isSafeImageUrl(body.imageUrl)) errors.push('Image must be an http(s) URL, a site path, or an uploaded image.');
+    else data.imageUrl = body.imageUrl;
+  } else if (!partial) errors.push('Image is required.');
+  if (body.linkUrl !== undefined) {
+    if (body.linkUrl === '') data.linkUrl = '/shop';
+    else if (!isSafeLinkUrl(body.linkUrl)) errors.push('Link must be a site path (e.g. /shop) or an http(s) URL.');
+    else data.linkUrl = body.linkUrl;
+  }
+  if (body.position !== undefined) {
+    const n = Number(body.position);
+    if (!Number.isInteger(n)) errors.push('Position must be a whole number.');
+    else data.position = n;
+  }
+  if (body.isActive !== undefined) {
+    if (typeof body.isActive !== 'boolean') errors.push('isActive must be true or false.');
+    else data.isActive = body.isActive;
+  }
+  if (errors.length) throw new ApiError(400, 'Banner validation failed', errors);
+  return data;
+};
+
 const getAdminBanners = async (req, res, next) => {
   try {
     const banners = await Banner.find().sort({ position: 1, createdAt: -1 }).lean();
@@ -552,19 +658,8 @@ const getAdminBanners = async (req, res, next) => {
 
 const createAdminBanner = async (req, res, next) => {
   try {
-    const { title, subtitle, imageUrl, linkUrl, position, isActive } = req.body;
-    if (!title || !imageUrl) {
-      throw new ApiError(400, 'Title and imageUrl are required.');
-    }
-
-    const banner = await Banner.create({
-      title,
-      subtitle: subtitle || '',
-      imageUrl,
-      linkUrl: linkUrl || '/shop',
-      position: position || 0,
-      isActive: isActive !== undefined ? isActive : true,
-    });
+    const data = parseBannerInput(req.body);
+    const banner = await Banner.create({ linkUrl: '/shop', position: 0, isActive: true, subtitle: '', ...data });
     return sendSuccess(res, 201, 'Banner created successfully', banner);
   } catch (error) {
     next(error);
@@ -574,7 +669,9 @@ const createAdminBanner = async (req, res, next) => {
 const updateAdminBanner = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const banner = await Banner.findByIdAndUpdate(id, req.body, { new: true });
+    if (!toObjectIdOrNull(id)) throw new ApiError(400, 'Invalid banner id.');
+    const data = parseBannerInput(req.body, { partial: true });
+    const banner = await Banner.findByIdAndUpdate(id, { $set: data }, { new: true, runValidators: true });
     if (!banner) throw new ApiError(404, 'Banner not found');
     return sendSuccess(res, 200, 'Banner updated successfully', banner);
   } catch (error) {
@@ -585,7 +682,9 @@ const updateAdminBanner = async (req, res, next) => {
 const deleteAdminBanner = async (req, res, next) => {
   try {
     const { id } = req.params;
-    await Banner.findByIdAndDelete(id);
+    if (!toObjectIdOrNull(id)) throw new ApiError(400, 'Invalid banner id.');
+    const deleted = await Banner.findByIdAndDelete(id);
+    if (!deleted) throw new ApiError(404, 'Banner not found');
     return sendSuccess(res, 200, 'Banner deleted successfully');
   } catch (error) {
     next(error);
@@ -593,42 +692,65 @@ const deleteAdminBanner = async (req, res, next) => {
 };
 
 // 10. Reports Aggregation APIs
+const parseDateParam = (value, endOfDay = false) => {
+  if (typeof value !== 'string' || !value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) throw new ApiError(400, `Invalid date: ${value}`);
+  if (endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(value)) d.setUTCHours(23, 59, 59, 999);
+  return d;
+};
+
 const getSalesReport = async (req, res, next) => {
   try {
-    const { from, to } = req.query;
-    const filter = {
-      orderStatus: { $ne: 'CANCELLED' },
-    };
-
+    const from = parseDateParam(req.query.from);
+    const to = parseDateParam(req.query.to, true);
+    const filter = { ...REVENUE_MATCH };
     if (from || to) {
       filter.createdAt = {};
-      if (from) filter.createdAt[$gte] = new Date(from);
-      if (to) filter.createdAt[$lte] = new Date(to);
+      if (from) filter.createdAt.$gte = from;
+      if (to) filter.createdAt.$lte = to;
     }
 
-    const report = await Order.aggregate([
-      { $match: filter },
-      {
-        $group: {
-          _id: null,
-          totalOrders: { $sum: 1 },
-          grossSales: { $sum: '$subtotal' },
-          discount: { $sum: '$discount' },
-          shipping: { $sum: '$shippingCharge' },
-          tax: { $sum: '$tax' },
-          netSales: { $sum: '$grandTotal' },
+    const [summary, byPaymentMethod, topProducts] = await Promise.all([
+      Order.aggregate([
+        { $match: filter },
+        {
+          $group: {
+            _id: null,
+            totalOrders: { $sum: 1 },
+            grossSales: { $sum: '$subtotal' },
+            discount: { $sum: '$discount' },
+            shipping: { $sum: '$shippingCharge' },
+            tax: { $sum: '$tax' },
+            netSales: { $sum: '$grandTotal' },
+          },
         },
-      },
+      ]),
+      Order.aggregate([
+        { $match: filter },
+        { $group: { _id: '$paymentMethod', orders: { $sum: 1 }, revenue: { $sum: '$grandTotal' } } },
+      ]),
+      Order.aggregate([
+        { $match: filter },
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: '$items.product',
+            name: { $first: '$items.name' },
+            quantity: { $sum: '$items.quantity' },
+            revenue: { $sum: '$items.subtotal' },
+          },
+        },
+        { $sort: { revenue: -1 } },
+        { $limit: 10 },
+      ]),
     ]);
 
-    const result = report.length > 0 ? report[0] : {
-      totalOrders: 0,
-      grossSales: 0,
-      discount: 0,
-      shipping: 0,
-      tax: 0,
-      netSales: 0,
-    };
+    const result = summary[0] || { totalOrders: 0, grossSales: 0, discount: 0, shipping: 0, tax: 0, netSales: 0 };
+    delete result._id;
+    result.averageOrderValue = result.totalOrders ? Math.round((result.netSales / result.totalOrders) * 100) / 100 : 0;
+    result.byPaymentMethod = byPaymentMethod;
+    result.topProducts = topProducts;
 
     return sendSuccess(res, 200, 'Sales report generated successfully', result);
   } catch (error) {
@@ -640,11 +762,11 @@ const getInventoryReport = async (req, res, next) => {
   try {
     const [totalProducts, inStock, lowStock, outOfStock, topLowStock] = await Promise.all([
       Product.countDocuments(),
-      Product.countDocuments({ stockStatus: 'IN_STOCK' }),
-      Product.countDocuments({ stockStatus: 'LOW_STOCK' }),
-      Product.countDocuments({ stockStatus: 'OUT_OF_STOCK' }),
-      Product.find({ stockQuantity: { $lte: 5 } })
-        .select('name sku stockQuantity stockStatus sellingPrice')
+      Product.countDocuments(stockStatusFilter('IN_STOCK')),
+      Product.countDocuments(LOW_STOCK_FILTER),
+      Product.countDocuments(OUT_OF_STOCK_FILTER),
+      Product.find(ATTENTION_STOCK_FILTER)
+        .select('name sku stockQuantity lowStockThreshold trackInventory sellingPrice')
         .sort({ stockQuantity: 1 })
         .limit(10)
         .lean(),
@@ -655,8 +777,43 @@ const getInventoryReport = async (req, res, next) => {
       inStock,
       lowStock,
       outOfStock,
-      topLowStock,
+      topLowStock: topLowStock.map(withStockStatus),
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Payments overview (read-only)
+const getAdminPayments = async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query);
+    const filter = {};
+    const status = oneOf(req.query.status, PAYMENT_STATUSES);
+    if (status) filter.status = status;
+    const provider = oneOf(req.query.provider, ['RAZORPAY', 'COD']);
+    if (provider) filter.provider = provider;
+    if (req.query.refund === 'pending') filter.refundStatus = 'PENDING';
+    const search = searchTerm(req.query.search);
+    if (search) {
+      filter.$or = [
+        { providerOrderId: { $regex: search, $options: 'i' } },
+        { providerPaymentId: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    const [payments, total] = await Promise.all([
+      Payment.find(filter)
+        .select('-providerSignature')
+        .populate('order', 'orderNumber orderStatus grandTotal')
+        .populate('user', 'firstName lastName email')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Payment.countDocuments(filter),
+    ]);
+    return sendSuccess(res, 200, 'Payments fetched successfully', payments, paginationMeta(total, page, limit));
   } catch (error) {
     next(error);
   }
@@ -678,10 +835,9 @@ const getAdminSettings = async (req, res, next) => {
 const updateAdminSettings = async (req, res, next) => {
   try {
     let settings = await StoreSettings.findOne();
-    if (!settings) {
-      settings = new StoreSettings(req.body);
-    } else {
-      // Whitelist update fields to protect internal settings
+    if (!settings) settings = new StoreSettings({});
+    {
+      // Whitelist update fields to protect internal settings (also on first create)
       const allowed = [
         'storeName',
         'supportEmail',
@@ -841,6 +997,7 @@ module.exports = {
   getDashboardMetrics,
   getRevenueTrend,
   getAdminProducts,
+  getAdminProductDetail,
   getAdminInventory,
   updateAdminInventory,
   getAdminOrders,
@@ -862,6 +1019,7 @@ module.exports = {
   deleteAdminBanner,
   getSalesReport,
   getInventoryReport,
+  getAdminPayments,
   getAdminSettings,
   updateAdminSettings,
   getAdminShipments,

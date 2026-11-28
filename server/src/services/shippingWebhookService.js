@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const { Shipment, Order, WebhookEvent } = require('../models');
 const { createNotification } = require('./notificationService');
 const ApiError = require('../utils/ApiError');
+const { markCodPaid } = require('./adminOrderService');
+const { safeEqualHex } = require('./paymentService');
 
 /**
  * Handle incoming shipping provider webhook with signature verification and idempotency
@@ -18,7 +20,7 @@ const handleShippingWebhook = async (rawBody, signatureHeader, eventPayload = {}
   }
 
   const expectedSignature = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
-  if (signatureHeader !== expectedSignature) {
+  if (!safeEqualHex(expectedSignature, signatureHeader)) {
     throw new ApiError(401, 'Invalid webhook signature.');
   }
 
@@ -59,10 +61,11 @@ const handleShippingWebhook = async (rawBody, signatureHeader, eventPayload = {}
   if (normalizedStatus === 'DELIVERED') {
     shipment.shipmentStatus = 'DELIVERED';
     shipment.deliveredAt = new Date();
-    if (order) {
+    // Only a shipped order can become delivered; never resurrect a cancelled one.
+    if (order && order.orderStatus === 'SHIPPED') {
       order.orderStatus = 'DELIVERED';
-      if (order.paymentMethod === 'COD') order.paymentStatus = 'PAID';
       await order.save();
+      if (order.paymentMethod === 'COD') await markCodPaid(order);
     }
   } else if (normalizedStatus === 'OUT_FOR_DELIVERY') {
     shipment.shipmentStatus = 'OUT_FOR_DELIVERY';

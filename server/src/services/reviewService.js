@@ -33,8 +33,8 @@ const checkReviewEligibility = async (userId, productId) => {
     'items.product': productId,
   }).lean();
 
-  const user = await User.findById(userId).lean();
-  const isAdmin = user && (user.role === 'admin' || user.role === 'superadmin');
+  const user = await User.findById(userId).select('role').lean();
+  const isAdmin = Boolean(user && user.role === 'admin');
 
   if (!deliveredOrder && !isAdmin) {
     return {
@@ -50,7 +50,8 @@ const checkReviewEligibility = async (userId, productId) => {
     eligible: true,
     hasReviewed: false,
     message: 'You are eligible to review this product.',
-    orderNumber: deliveredOrder.orderNumber,
+    orderNumber: deliveredOrder ? deliveredOrder.orderNumber : null,
+    isVerifiedPurchase: Boolean(deliveredOrder),
   };
 };
 
@@ -85,13 +86,28 @@ const getProductReviews = async (productId, queryParams = {}) => {
   };
 };
 
-const createReview = async (userId, userName, productId, { rating, comment, title = '' }) => {
-  if (!rating || rating < 1 || rating > 5) {
-    throw new ApiError(400, 'Rating must be between 1 and 5.');
+const parseRating = (rating) => {
+  const n = Number(rating);
+  if (!Number.isInteger(n) || n < 1 || n > 5) throw new ApiError(400, 'Rating must be a whole number between 1 and 5.');
+  return n;
+};
+
+const parseText = (value, field, max, { required = false } = {}) => {
+  if (value === undefined || value === null) {
+    if (required) throw new ApiError(400, `${field} cannot be empty.`);
+    return undefined;
   }
-  if (!comment || comment.trim().length === 0) {
-    throw new ApiError(400, 'Review text cannot be empty.');
-  }
+  if (typeof value !== 'string') throw new ApiError(400, `${field} must be text.`);
+  const trimmed = value.trim();
+  if (required && !trimmed) throw new ApiError(400, `${field} cannot be empty.`);
+  if (trimmed.length > max) throw new ApiError(400, `${field} must be at most ${max} characters.`);
+  return trimmed;
+};
+
+const createReview = async (userId, userName, productId, { rating, comment, title = '' } = {}) => {
+  const parsedRating = parseRating(rating);
+  const parsedComment = parseText(comment, 'Review text', 2000, { required: true });
+  const parsedTitle = parseText(title, 'Title', 150) || '';
 
   const product = await Product.findById(productId);
   if (!product) {
@@ -107,10 +123,10 @@ const createReview = async (userId, userName, productId, { rating, comment, titl
     product: productId,
     user: userId,
     name: userName || 'Verified Buyer',
-    title: title ? title.trim() : '',
-    rating: Number(rating),
-    comment: comment.trim(),
-    isVerifiedPurchase: true,
+    title: parsedTitle,
+    rating: parsedRating,
+    comment: parsedComment,
+    isVerifiedPurchase: eligibility.isVerifiedPurchase !== false,
     status: 'Pending',
   });
 
@@ -118,23 +134,31 @@ const createReview = async (userId, userName, productId, { rating, comment, titl
   return review;
 };
 
-const updateReview = async (userId, reviewId, { rating, comment, title }) => {
+const updateReview = async (userId, reviewId, { rating, comment, title } = {}) => {
   const review = await Review.findOne({ _id: reviewId, user: userId });
   if (!review) {
     throw new ApiError(404, 'Review not found or unauthorized.');
   }
 
+  let changed = false;
   if (rating !== undefined) {
-    if (rating < 1 || rating > 5) throw new ApiError(400, 'Rating must be between 1 and 5.');
-    review.rating = Number(rating);
+    const r = parseRating(rating);
+    changed = changed || r !== review.rating;
+    review.rating = r;
   }
   if (comment !== undefined) {
-    if (comment.trim().length === 0) throw new ApiError(400, 'Review text cannot be empty.');
-    review.comment = comment.trim();
+    const c = parseText(comment, 'Review text', 2000, { required: true });
+    changed = changed || c !== review.comment;
+    review.comment = c;
   }
   if (title !== undefined) {
-    review.title = title.trim();
+    const t = parseText(title, 'Title', 150) || '';
+    changed = changed || t !== review.title;
+    review.title = t;
   }
+
+  // Any edit must be moderated again before it is shown publicly.
+  if (changed) review.status = 'Pending';
 
   await review.save();
   await recalculateProductRating(review.product);

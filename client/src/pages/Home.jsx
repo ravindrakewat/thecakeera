@@ -1,269 +1,160 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ShieldCheck, Award, Package } from 'lucide-react';
-import { productService } from '../services/productService';
-import { categoryService } from '../services/categoryService';
+import { ArrowRight, Sparkles, Truck, Gift, ShieldCheck } from 'lucide-react';
 import HeroCarousel from '../components/home/HeroCarousel';
-import ProductCarousel from '../components/product/ProductCarousel';
-import CategoryCard from '../components/category/CategoryCard';
-import { CategoryCardSkeleton } from '../components/common/LoadingSkeleton';
-import ErrorState from '../components/common/ErrorState';
+import ProductCard, { ProductCardSkeleton } from '../components/product/ProductCard';
+import { productService } from '../services/productService';
+import { useCategories, usePageTitle } from '../hooks/useCategories';
+import { useStoreSettings } from '../hooks/useStoreSettings';
+import { ErrorState } from '../components/ui';
+import { errorMessage, formatINR } from '../utils/format';
+
+const FALLBACK_CATEGORY_IMAGE = 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?q=80&w=600&auto=format&fit=crop';
+
+const ProductSection = ({ id, eyebrow, title, link, products, loading }) => (
+  <section className="section" aria-labelledby={id}>
+    <div className="section-head">
+      <div className="stack">
+        <span className="eyebrow">{eyebrow}</span>
+        <h2 id={id} className="h1">
+          {title}
+        </h2>
+      </div>
+      <Link to={link} className="btn btn-sm">
+        View all <ArrowRight size={15} />
+      </Link>
+    </div>
+    <div className="product-grid">
+      {loading
+        ? Array.from({ length: 4 }, (_, i) => <ProductCardSkeleton key={i} />)
+        : products.map((p, i) => <ProductCard key={p._id} product={p} priority={i < 2} />)}
+    </div>
+  </section>
+);
 
 const Home = () => {
-  const [categories, setCategories] = useState([]);
-  const [featuredProducts, setFeaturedProducts] = useState([]);
+  usePageTitle();
+  const { categories, loading: categoriesLoading } = useCategories();
+  const settings = useStoreSettings();
+  const [featured, setFeatured] = useState([]);
+  const [latest, setLatest] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState('');
 
-  const fetchHomeData = async () => {
+  const load = async () => {
+    setLoading(true);
+    setError('');
     try {
-      setLoading(true);
-      setError(null);
-      const [catRes, prodRes] = await Promise.all([
-        categoryService.getPublicCategories(),
-        productService.getProducts({ limit: 12 }),
+      const [feat, newest] = await Promise.all([
+        productService.getProducts({ featured: 'true', limit: 8, sort: 'popular' }),
+        productService.getProducts({ limit: 8, sort: 'newest' }),
       ]);
-      setCategories(catRes.data || []);
-      const prods = prodRes.data || [];
-      const bestsellers = prods.filter((p) => p.isFeatured);
-      setFeaturedProducts(bestsellers.length > 0 ? bestsellers : prods);
+      setFeatured(feat.data || []);
+      setLatest(newest.data || []);
     } catch (err) {
-      console.error('Failed to load home data', err);
-      setError('Unable to load storefront data. Please try again.');
+      setError(errorMessage(err, 'We could not load our cakes right now.'));
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchHomeData();
+    load();
   }, []);
 
+  // Avoid showing the same cakes twice when the catalogue is small.
+  const featuredIds = new Set(featured.map((p) => p._id));
+  const newArrivals = latest.filter((p) => !featuredIds.has(p._id)).slice(0, 4);
+
+  const promises = [
+    [Sparkles, 'Baked to order', 'Every cake is made fresh after you order it.'],
+    [Truck, 'Free delivery', `On all orders above ${formatINR(settings.freeShippingThreshold)}.`],
+    [Gift, 'Celebration ready', 'Candles, a knife and a greeting note, on request.'],
+    [ShieldCheck, 'Secure checkout', settings.codAvailable ? 'UPI, cards, net banking or cash on delivery.' : 'UPI, cards and net banking.'],
+  ];
+
   return (
-    <div style={{ backgroundColor: '#fbf9f5', minHeight: '100vh' }}>
-      {/* 1. EDGE-TO-EDGE FULL-WIDTH HERO CAROUSEL */}
+    <>
       <HeroCarousel />
 
-      {/* 2. MAIN WIDE CONTENT CONTAINER */}
-      <div className="container" style={{ paddingTop: '3.5rem', paddingBottom: '4rem' }}>
-        {error && <ErrorState message={error} onRetry={fetchHomeData} />}
-
-        {/* 2. BESTSELLERS HORIZONTALLY SCROLLABLE PRODUCT CAROUSEL */}
-        <div style={{ marginBottom: '4.5rem' }}>
-          <ProductCarousel
-            products={featuredProducts}
-            loading={loading}
-            title="Bestsellers"
-            subtitle="Freshly baked artisan cakes, treats & celebration favourites"
-            viewAllLink="/shop"
-          />
-        </div>
-
-        {/* 3. TRUST STRIP (Bakery Theme) */}
-        <section
-          style={{
-            padding: '3rem 1rem 1rem 1rem',
-            borderTop: '1px solid #eae5dc',
-            position: 'relative',
-          }}
-        >
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-              gap: '2.5rem',
-              alignItems: 'center',
-            }}
-          >
-            {/* 1. Freshly Baked */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1.1rem' }}>
-              <div
-                style={{
-                  width: '52px',
-                  height: '52px',
-                  borderRadius: '12px',
-                  border: '1.5px solid #ded7cb',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#153222',
-                  flexShrink: 0,
-                  backgroundColor: '#faf7f2',
-                }}
-              >
-                <Award size={26} strokeWidth={1.7} />
-              </div>
-              <div>
-                <h4
-                  style={{
-                    fontSize: '1rem',
-                    fontWeight: 700,
-                    color: '#153222',
-                    marginBottom: '0.2rem',
-                    fontFamily: 'var(--font-body)',
-                  }}
-                >
-                  Freshly Baked Everyday
-                </h4>
-                <p style={{ fontSize: '0.84rem', color: '#65776d', margin: 0 }}>
-                  Baked fresh on order with pure butter &amp; cocoa
-                </p>
+      <div className="container">
+        {(categoriesLoading || categories.length > 0) && (
+          <section className="section" aria-labelledby="categories-heading">
+            <div className="section-head">
+              <div className="stack">
+                <span className="eyebrow">Shop by category</span>
+                <h2 id="categories-heading" className="h1">
+                  Something for every celebration
+                </h2>
               </div>
             </div>
-
-            {/* 2. Secure checkout */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1.1rem' }}>
-              <div
-                style={{
-                  width: '52px',
-                  height: '52px',
-                  borderRadius: '12px',
-                  border: '1.5px solid #ded7cb',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#153222',
-                  flexShrink: 0,
-                  backgroundColor: '#faf7f2',
-                }}
-              >
-                <ShieldCheck size={26} strokeWidth={1.7} />
-              </div>
-              <div>
-                <h4
-                  style={{
-                    fontSize: '1rem',
-                    fontWeight: 700,
-                    color: '#153222',
-                    marginBottom: '0.2rem',
-                    fontFamily: 'var(--font-body)',
-                  }}
-                >
-                  Secure checkout
-                </h4>
-                <p style={{ fontSize: '0.84rem', color: '#65776d', margin: 0 }}>
-                  100% safe payments &amp; Cash on Delivery
-                </p>
-              </div>
-            </div>
-
-            {/* 3. Celebration packaging */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1.1rem' }}>
-              <div
-                style={{
-                  width: '52px',
-                  height: '52px',
-                  borderRadius: '12px',
-                  border: '1.5px solid #ded7cb',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#153222',
-                  flexShrink: 0,
-                  backgroundColor: '#faf7f2',
-                }}
-              >
-                <Package size={26} strokeWidth={1.7} />
-              </div>
-              <div>
-                <h4
-                  style={{
-                    fontSize: '1rem',
-                    fontWeight: 700,
-                    color: '#153222',
-                    marginBottom: '0.2rem',
-                    fontFamily: 'var(--font-body)',
-                  }}
-                >
-                  Celebration Packaging
-                </h4>
-                <p style={{ fontSize: '0.84rem', color: '#65776d', margin: 0 }}>
-                  Insulated packaging, free knife &amp; candles
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 4. EXPLORE ORGANIC CATEGORIES SECTION (Preserved) */}
-        {categories.length > 0 && (
-          <section style={{ marginTop: '4rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-end',
-                marginBottom: '1.85rem',
-              }}
-            >
-              <div>
-                <span
-                  style={{
-                    fontSize: '0.8rem',
-                    color: '#2d6a4f',
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    letterSpacing: '1px',
-                  }}
-                >
-                  Fresh From Our Oven
-                </span>
-                <h3
-                  style={{
-                    fontSize: '1.8rem',
-                    color: '#153222',
-                    fontFamily: 'var(--font-serif)',
-                    marginTop: '0.2rem',
-                  }}
-                >
-                  Explore Bakery Collections
-                </h3>
-              </div>
-              <Link
-                to="/shop"
-                style={{
-                  color: '#153222',
-                  fontWeight: 600,
-                  fontSize: '0.9rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.3rem',
-                  textDecoration: 'none',
-                }}
-              >
-                View all categories <ArrowRight size={15} />
-              </Link>
-            </div>
-
-            {loading ? (
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
-                  gap: '1.5rem',
-                }}
-              >
-                {Array.from({ length: 4 }).map((_, idx) => (
-                  <CategoryCardSkeleton key={idx} />
-                ))}
-              </div>
-            ) : (
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
-                  gap: '1.5rem',
-                }}
-              >
-                {categories.map((category) => (
-                  <CategoryCard key={category._id} category={category} />
-                ))}
-              </div>
-            )}
+            <ul className="category-grid">
+              {categoriesLoading
+                ? Array.from({ length: 6 }, (_, i) => (
+                    <li key={i} className="category-tile skeleton" aria-hidden="true" />
+                  ))
+                : categories.map((c) => (
+                    <li key={c._id}>
+                      <Link to={`/category/${c.slug}`} className="category-tile">
+                        <img src={c.image || FALLBACK_CATEGORY_IMAGE} alt="" loading="lazy" decoding="async" width="400" height="500" />
+                        <span className="category-tile-label">
+                          {c.name}
+                          <ArrowRight size={16} aria-hidden="true" />
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+            </ul>
           </section>
         )}
+
+        {error ? (
+          <ErrorState message={error} onRetry={load} />
+        ) : (
+          <>
+            {(loading || featured.length > 0) && (
+              <ProductSection id="bestsellers-heading" eyebrow="Customer favourites" title="Our bestsellers" link="/shop?featured=true" products={featured} loading={loading} />
+            )}
+
+            <section className="promise-band" aria-label="Why The Cake Era">
+              {promises.map(([Icon, title, text]) => (
+                <div key={title} className="promise">
+                  <span className="promise-icon" aria-hidden="true">
+                    <Icon size={22} />
+                  </span>
+                  <h3>{title}</h3>
+                  <p>{text}</p>
+                </div>
+              ))}
+            </section>
+
+            {(loading || newArrivals.length > 0) && (
+              <ProductSection id="new-heading" eyebrow="Fresh from the oven" title="New arrivals" link="/shop" products={newArrivals} loading={loading} />
+            )}
+          </>
+        )}
+
+        <section className="cta-band">
+          <div>
+            <span className="eyebrow" style={{ color: 'var(--gold-400)' }}>
+              Made for your moment
+            </span>
+            <h2>Planning a birthday, anniversary or wedding?</h2>
+            <p>Browse our designer and tiered cakes, or get in touch for something made just for you.</p>
+          </div>
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <Link to="/shop" className="btn btn-gold btn-lg">
+              Shop celebration cakes
+            </Link>
+            {settings.supportEmail && (
+              <a href={`mailto:${settings.supportEmail}`} className="btn btn-lg cta-secondary">
+                Contact us
+              </a>
+            )}
+          </div>
+        </section>
       </div>
-    </div>
+    </>
   );
 };
 

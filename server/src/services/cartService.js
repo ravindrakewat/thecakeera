@@ -1,5 +1,20 @@
+const mongoose = require('mongoose');
 const { Cart, Product } = require('../models');
 const ApiError = require('../utils/ApiError');
+
+const MAX_QUANTITY_PER_ITEM = 99;
+
+/** Convert a client-supplied quantity to a positive whole number, or throw 400. */
+const toQuantity = (value) => {
+  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (!Number.isInteger(n) || n < 1) {
+    throw new ApiError(400, 'Quantity must be a whole number of at least 1.');
+  }
+  if (n > MAX_QUANTITY_PER_ITEM) {
+    throw new ApiError(400, `You can order at most ${MAX_QUANTITY_PER_ITEM} of one item.`);
+  }
+  return n;
+};
 
 // Calculate subtotal & format safe public cart response
 const calculateAndFormatCart = (cartDoc) => {
@@ -67,7 +82,8 @@ const getUserCart = async (userId) => {
   return calculateAndFormatCart(cart);
 };
 
-const addItemToCart = async (userId, productId, quantity = 1) => {
+const addItemToCart = async (userId, productId, rawQuantity = 1) => {
+  const quantity = toQuantity(rawQuantity);
   const product = await Product.findById(productId);
   if (!product || product.isActive === false) {
     throw new ApiError(400, 'Product is no longer available');
@@ -85,6 +101,9 @@ const addItemToCart = async (userId, productId, quantity = 1) => {
   const existingIndex = cart.items.findIndex((item) => item.product.toString() === productId.toString());
   const currentQty = existingIndex > -1 ? cart.items[existingIndex].quantity : 0;
   const targetQty = currentQty + quantity;
+  if (targetQty > MAX_QUANTITY_PER_ITEM) {
+    throw new ApiError(400, `You can order at most ${MAX_QUANTITY_PER_ITEM} of one item.`);
+  }
 
   if (product.trackInventory && targetQty > product.stockQuantity) {
     throw new ApiError(400, `Only ${product.stockQuantity} units are available in stock`);
@@ -100,7 +119,8 @@ const addItemToCart = async (userId, productId, quantity = 1) => {
   return await getUserCart(userId);
 };
 
-const updateCartItemQuantity = async (userId, productId, quantity) => {
+const updateCartItemQuantity = async (userId, productId, rawQuantity) => {
+  const quantity = toQuantity(rawQuantity);
   const product = await Product.findById(productId);
   if (!product || product.isActive === false) {
     throw new ApiError(400, 'Product is no longer available');
@@ -149,18 +169,20 @@ const mergeGuestCart = async (userId, guestItems = []) => {
     cart = await Cart.create({ user: userId, items: [] });
   }
 
-  for (const gItem of guestItems) {
-    if (!gItem.productId) continue;
+  for (const gItem of guestItems.slice(0, 100)) {
+    if (!gItem || typeof gItem.productId !== 'string' || !mongoose.Types.ObjectId.isValid(gItem.productId)) continue;
     const product = await Product.findById(gItem.productId);
     if (!product || product.isActive === false) continue;
+    if (product.trackInventory && product.stockQuantity <= 0) continue;
 
-    const requestedQty = parseInt(gItem.quantity) || 1;
+    const parsedQty = Number.parseInt(gItem.quantity, 10);
+    const requestedQty = Number.isInteger(parsedQty) && parsedQty > 0 ? parsedQty : 1;
     const existingIndex = cart.items.findIndex((i) => i.product.toString() === gItem.productId.toString());
     const currentQty = existingIndex > -1 ? cart.items[existingIndex].quantity : 0;
 
-    let targetQty = currentQty + requestedQty;
+    let targetQty = Math.min(currentQty + requestedQty, MAX_QUANTITY_PER_ITEM);
     if (product.trackInventory && targetQty > product.stockQuantity) {
-      targetQty = Math.max(1, product.stockQuantity);
+      targetQty = product.stockQuantity;
     }
 
     if (existingIndex > -1) {

@@ -1,7 +1,12 @@
+require('./testDbGuard');
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
 const crypto = require('crypto');
 dotenv.config();
+// Legacy script: always use mock payments, never the real Razorpay API.
+delete process.env.RAZORPAY_KEY_ID;
+delete process.env.RAZORPAY_KEY_SECRET;
+process.env.RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || 'legacy_test_webhook_secret';
 
 // Ensure test environment is explicit
 process.env.NODE_ENV = 'test';

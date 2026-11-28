@@ -1,3 +1,4 @@
+require('./testDbGuard');
 ﻿const mongoose = require('mongoose');
 const dotenv = require('dotenv');
 const http = require('http');

@@ -7,8 +7,8 @@ export const previewCheckout = async (addressId, couponCode = '') => {
 
 export const checkoutPreview = previewCheckout;
 
-export const createOrder = async ({ addressId, paymentMethod = 'COD', couponCode }) => {
-  const response = await api.post('/orders', { addressId, paymentMethod, couponCode });
+export const createOrder = async ({ addressId, paymentMethod = 'COD', couponCode, idempotencyKey }) => {
+  const response = await api.post('/orders', { addressId, paymentMethod, couponCode, idempotencyKey });
   return response.data;
 };
 

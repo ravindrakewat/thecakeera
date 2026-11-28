@@ -82,13 +82,13 @@ const updateAddress = async (req, res, next) => {
     if (fullName) address.fullName = fullName.trim();
     if (phone) address.phone = phone.trim();
     if (addressLine1) address.addressLine1 = addressLine1.trim();
-    if (addressLine2 !== undefined) address.addressLine2 = addressLine2.trim();
-    if (area !== undefined) address.area = area.trim();
+    if (addressLine2 !== undefined) address.addressLine2 = (addressLine2 || '').trim();
+    if (area !== undefined) address.area = (area || '').trim();
     if (city) address.city = city.trim();
     if (state) address.state = state.trim();
     if (pincode) address.pincode = pincode.trim();
-    if (landmark !== undefined) address.landmark = landmark.trim();
-    if (country) address.country = country;
+    if (landmark !== undefined) address.landmark = (landmark || '').trim();
+    if (country) address.country = country.trim();
 
     await address.save();
 

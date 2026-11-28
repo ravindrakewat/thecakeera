@@ -62,7 +62,9 @@ const getPublicProductsCatalog = async (queryParams = {}) => {
 
   const [productsRaw, total] = await Promise.all([
     Product.find(filter)
-      .select('name slug thumbnail images sellingPrice mrp category averageRating reviewCount stockQuantity lowStockThreshold trackInventory isFeatured')
+      .select('name slug shortDescription thumbnail images sellingPrice mrp category averageRating reviewCount stockQuantity lowStockThreshold trackInventory isFeatured updatedAt')
+      // Cards show at most two images (primary + hover); skip the rest of the gallery.
+      .slice('images', 2)
       .populate('category', 'name slug')
       .sort(sort)
       .skip(skip)
@@ -84,6 +86,8 @@ const getPublicProductsCatalog = async (queryParams = {}) => {
       slug: prod.slug,
       thumbnail: prod.thumbnail || prod.images?.[0]?.url || '',
       images: prod.images,
+      shortDescription: prod.shortDescription || '',
+      updatedAt: prod.updatedAt,
       sellingPrice: prod.sellingPrice,
       mrp: prod.mrp,
       category: prod.category,

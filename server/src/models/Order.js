@@ -78,10 +78,18 @@ const orderSchema = new mongoose.Schema(
       index: true,
     },
     razorpayOrderId: { type: String, index: true, default: '' },
-    idempotencyKey: { type: String, index: true, default: '' },
+    idempotencyKey: { type: String, default: '' },
+    // Coupon applied to this order. Whether it was actually redeemed is recorded on the
+    // Coupon document itself (usedBy.orderId), which is the source of truth for release.
+    couponCode: { type: String, trim: true, uppercase: true, default: '' },
+    // Inventory bookkeeping. Undefined on orders created before these fields existed;
+    // orderLifecycle.wasInventoryDeducted() infers the value for those.
+    inventoryDeducted: { type: Boolean },
+    inventoryRestored: { type: Boolean, default: false },
     placedAt: { type: Date },
     cancelledAt: { type: Date },
     cancelReason: { type: String, trim: true, default: '' },
+    cancelledBy: { type: String, enum: ['CUSTOMER', 'ADMIN', 'SYSTEM', ''], default: '' },
   },
   { timestamps: true }
 );
@@ -90,5 +98,12 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ user: 1, createdAt: -1 });
 orderSchema.index({ orderStatus: 1, createdAt: -1 });
 orderSchema.index({ paymentStatus: 1, createdAt: -1 });
+// Checkout idempotency: one order per (user, key). Empty keys (legacy orders) are excluded.
+orderSchema.index(
+  { user: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string', $gt: '' } } }
+);
+// Used by the stale-order sweeper.
+orderSchema.index({ orderStatus: 1, paymentMethod: 1, createdAt: 1 });
 
 module.exports = mongoose.model('Order', orderSchema);

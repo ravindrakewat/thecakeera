@@ -1,7 +1,11 @@
 const { Order, Shipment, User } = require('../models');
 const { createNotification } = require('./notificationService');
 const ApiError = require('../utils/ApiError');
+const { searchTerm } = require('../utils/queryHelpers');
 const ManualShippingProvider = require('./shippingProviders/manualShippingProvider');
+const { assertFulfillable, markCodPaid } = require('./adminOrderService');
+
+const SHIPPABLE_STATUSES = ['PLACED', 'CONFIRMED', 'PROCESSING', 'PACKED'];
 
 const manualProvider = new ManualShippingProvider();
 
@@ -69,6 +73,10 @@ const createShipmentForOrder = async (orderNumber, shipmentData) => {
   if (order.orderStatus === 'CANCELLED') {
     throw new ApiError(400, 'Cannot create shipment for a cancelled order.');
   }
+  if (!SHIPPABLE_STATUSES.includes(order.orderStatus)) {
+    throw new ApiError(400, `Cannot create a shipment for an order in status ${order.orderStatus}.`);
+  }
+  assertFulfillable(order);
 
   // Prevent duplicate shipments for the same order
   const existingShipment = await Shipment.findOne({ order: order._id });
@@ -162,6 +170,10 @@ const dispatchShipment = async (shipmentId, dispatchData = {}) => {
   if (shipment.shipmentStatus === 'DELIVERED') {
     throw new ApiError(400, 'Cannot dispatch a shipment that has already been delivered.');
   }
+  if (!SHIPPABLE_STATUSES.includes(order.orderStatus) && order.orderStatus !== 'SHIPPED') {
+    throw new ApiError(400, `Cannot dispatch an order in status ${order.orderStatus}.`);
+  }
+  assertFulfillable(order);
 
   const { carrier, awbNumber, trackingUrl, estimatedDeliveryAt } = dispatchData;
 
@@ -218,6 +230,10 @@ const deliverShipment = async (shipmentId, deliveryData = {}) => {
     throw new ApiError(404, 'Associated order not found.');
   }
 
+  if (order.orderStatus !== 'SHIPPED' && order.orderStatus !== 'DELIVERED') {
+    throw new ApiError(400, `Only shipped orders can be marked delivered (current status: ${order.orderStatus}).`);
+  }
+
   shipment.shipmentStatus = 'DELIVERED';
   shipment.deliveredAt = new Date();
 
@@ -232,17 +248,17 @@ const deliverShipment = async (shipmentId, deliveryData = {}) => {
 
   // Update Order status
   order.orderStatus = 'DELIVERED';
-  // If payment was COD, update payment status to PAID upon verified delivery
-  if (order.paymentMethod === 'COD' && order.paymentStatus !== 'PAID') {
-    order.paymentStatus = 'PAID';
-  }
   await order.save();
+  // Cash on delivery is collected at delivery: mark the order and its Payment record paid.
+  if (order.paymentMethod === 'COD') {
+    await markCodPaid(order);
+  }
 
   // Notify customer
   await createNotification({
     user: shipment.user,
     title: 'Order Delivered',
-    message: `Your order #${order.orderNumber} has been delivered. Thank you for shopping with Herbal Essence!`,
+    message: `Your order #${order.orderNumber} has been delivered. Thank you for choosing The Cake Era!`,
     type: 'ORDER_DELIVERED',
     order: order._id,
     orderNumber: order.orderNumber,
@@ -303,7 +319,7 @@ const getOrderShipment = async (orderNumber, userId, isAdmin = false) => {
 
   // Strict IDOR ownership check
   if (!isAdmin && String(order.user) !== String(userId)) {
-    throw new ApiError(403, 'Forbidden: You do not have access to tracking for this order.');
+    throw new ApiError(404, 'Order not found.'); // same response as a missing order, so order numbers can't be probed
   }
 
   const shipment = await Shipment.findOne({ order: order._id }).lean();
@@ -331,8 +347,8 @@ const listAdminShipments = async (queryParams = {}) => {
   const skip = (page - 1) * limit;
 
   const filter = {};
-  if (queryParams.search) {
-    const s = queryParams.search.trim();
+  const s = searchTerm(queryParams.search);
+  if (s) {
     filter.$or = [
       { orderNumber: { $regex: s, $options: 'i' } },
       { shipmentNumber: { $regex: s, $options: 'i' } },
@@ -340,7 +356,7 @@ const listAdminShipments = async (queryParams = {}) => {
       { carrier: { $regex: s, $options: 'i' } },
     ];
   }
-  if (queryParams.status) {
+  if (typeof queryParams.status === 'string' && queryParams.status) {
     filter.shipmentStatus = queryParams.status;
   }
 

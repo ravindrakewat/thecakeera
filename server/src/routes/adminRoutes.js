@@ -4,6 +4,7 @@ const {
   getDashboardMetrics,
   getRevenueTrend,
   getAdminProducts,
+  getAdminProductDetail,
   getAdminInventory,
   updateAdminInventory,
   getAdminOrders,
@@ -25,6 +26,7 @@ const {
   deleteAdminBanner,
   getSalesReport,
   getInventoryReport,
+  getAdminPayments,
   getAdminSettings,
   updateAdminSettings,
   getAdminShipments,
@@ -52,6 +54,7 @@ router.get('/dashboard/revenue', getRevenueTrend);
 
 // Product & Inventory Management
 router.get('/products', getAdminProducts);
+router.get('/products/:id', getAdminProductDetail);
 router.get('/inventory', getAdminInventory);
 router.patch('/inventory/:id', updateAdminInventory);
 
@@ -85,6 +88,9 @@ router.delete('/banners/:id', deleteAdminBanner);
 // Reports
 router.get('/reports/sales', getSalesReport);
 router.get('/reports/inventory', getInventoryReport);
+
+// Payments (read-only overview)
+router.get('/payments', getAdminPayments);
 
 // Store Settings
 router.get('/settings', getAdminSettings);

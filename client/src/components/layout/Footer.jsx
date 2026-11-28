@@ -1,88 +1,97 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Sparkles, HeartHandshake, ShieldCheck, Truck, RefreshCw, Mail, Phone } from 'lucide-react';
-import { siteConfig } from '../../config/siteConfig';
+import { Mail, Phone, Sparkles, Truck, ShieldCheck, Gift } from 'lucide-react';
+import { useCategories } from '../../hooks/useCategories';
+import { useStoreSettings } from '../../hooks/useStoreSettings';
+import { formatINR } from '../../utils/format';
 
 const Footer = () => {
+  const { categories } = useCategories();
+  const settings = useStoreSettings();
+  const year = new Date().getFullYear();
+
+  const promises = [
+    [Sparkles, 'Freshly baked', 'Baked fresh every morning, to order'],
+    [ShieldCheck, 'Eggless options', 'Vegetarian & customised bakes'],
+    [Truck, 'Free delivery', `On orders above ${formatINR(settings.freeShippingThreshold)}`],
+    [Gift, 'Celebration ready', 'Candles, knife & greeting note'],
+  ];
+
   return (
-    <footer style={{ backgroundColor: '#072415', color: '#a3b8ab', paddingTop: '3.5rem', paddingBottom: '2rem', marginTop: '4rem', borderTop: '1px solid #164027' }}>
+    <footer className="site-footer">
       <div className="container">
-        
-        {/* Trust Badges */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.5rem', paddingBottom: '3rem', borderBottom: '1px solid #143521', marginBottom: '3rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-            <Sparkles size={28} color="#d4af37" />
-            <div>
-              <h4 style={{ color: '#ffffff', fontSize: '0.95rem', marginBottom: '0.2rem' }}>Freshly Baked</h4>
-              <p style={{ fontSize: '0.8rem', color: '#8e9e94' }}>Baked fresh every morning on order</p>
-            </div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-            <ShieldCheck size={28} color="#d4af37" />
-            <div>
-              <h4 style={{ color: '#ffffff', fontSize: '0.95rem', marginBottom: '0.2rem' }}>100% Eggless Options</h4>
-              <p style={{ fontSize: '0.8rem', color: '#8e9e94' }}>Pure vegetarian & customized bakes</p>
-            </div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-            <Truck size={28} color="#d4af37" />
-            <div>
-              <h4 style={{ color: '#ffffff', fontSize: '0.95rem', marginBottom: '0.2rem' }}>Express Delivery</h4>
-              <p style={{ fontSize: '0.8rem', color: '#8e9e94' }}>Delivered fresh in insulated packaging</p>
-            </div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-            <HeartHandshake size={28} color="#d4af37" />
-            <div>
-              <h4 style={{ color: '#ffffff', fontSize: '0.95rem', marginBottom: '0.2rem' }}>Celebration Ready</h4>
-              <p style={{ fontSize: '0.8rem', color: '#8e9e94' }}>Free candles, knife & greeting note</p>
-            </div>
-          </div>
-        </div>
+        <ul className="footer-promises">
+          {promises.map(([Icon, title, text]) => (
+            <li key={title}>
+              <Icon size={22} aria-hidden="true" />
+              <span>
+                <strong>{title}</strong>
+                <span>{text}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
 
-        {/* Footer Navigation Columns */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '2.5rem', marginBottom: '3rem' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
-              <img src="/logo.png" alt="The Cake Era" style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: '1.5px solid #d4af37' }} />
-              <div>
-                <h3 style={{ color: '#d4af37', fontSize: '1.3rem', margin: 0 }}>{siteConfig.brandName}</h3>
-                <span style={{ fontSize: '0.65rem', color: '#9fb3a6', letterSpacing: '1px', textTransform: 'uppercase' }}>A New Era Of Celebration</span>
-              </div>
-            </div>
-            <p style={{ fontSize: '0.85rem', lineHeight: 1.6, marginBottom: '1rem' }}>{siteConfig.description}</p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', fontSize: '0.85rem' }}>
-              <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Mail size={15} color="#d4af37" /> {siteConfig.supportEmail}</span>
-              <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Phone size={15} color="#d4af37" /> {siteConfig.supportPhone}</span>
-            </div>
-          </div>
-
-          <div>
-            <h4 style={{ color: '#ffffff', fontSize: '1rem', marginBottom: '1rem' }}>Bakery Categories</h4>
-            <ul style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.6rem', fontSize: '0.85rem' }}>
-              <li><Link to="/shop" style={{ color: '#a3b8ab' }}>Explore All Bakery Items</Link></li>
-              <li><Link to="/category/celebration-cakes" style={{ color: '#a3b8ab' }}>Celebration Cakes</Link></li>
-              <li><Link to="/category/pastries-desserts" style={{ color: '#a3b8ab' }}>Pastries & Desserts</Link></li>
-              <li><Link to="/category/cookies-biscuits" style={{ color: '#a3b8ab' }}>Artisanal Cookies</Link></li>
-              <li><Link to="/category/fresh-breads" style={{ color: '#a3b8ab' }}>Fresh Breads & Buns</Link></li>
+        <div className="footer-grid">
+          <div className="footer-brand">
+            <Link to="/" className="brand" aria-label="The Cake Era home">
+              <img src="/logo.png" alt="" width="48" height="48" loading="lazy" />
+              <span className="brand-text">
+                <span className="brand-name">The Cake Era</span>
+                <span className="brand-tag">A new era of celebration</span>
+              </span>
+            </Link>
+            <p>Handcrafted cakes, pastries, cookies and celebration treats, baked fresh with love.</p>
+            <ul className="footer-contact">
+              {settings.supportEmail && (
+                <li>
+                  <Mail size={16} aria-hidden="true" />
+                  <a href={`mailto:${settings.supportEmail}`}>{settings.supportEmail}</a>
+                </li>
+              )}
+              {settings.supportPhone && (
+                <li>
+                  <Phone size={16} aria-hidden="true" />
+                  <a href={`tel:${settings.supportPhone.replace(/\s/g, '')}`}>{settings.supportPhone}</a>
+                </li>
+              )}
             </ul>
           </div>
 
-          <div>
-            <h4 style={{ color: '#ffffff', fontSize: '1rem', marginBottom: '1rem' }}>Customer Care</h4>
-            <ul style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.6rem', fontSize: '0.85rem' }}>
-              <li><Link to="/profile" style={{ color: '#a3b8ab' }}>My Account</Link></li>
-              <li><Link to="/orders" style={{ color: '#a3b8ab' }}>Track Orders</Link></li>
-              <li><Link to="/wishlist" style={{ color: '#a3b8ab' }}>My Wishlist</Link></li>
-              <li><Link to="/cart" style={{ color: '#a3b8ab' }}>Shopping Cart</Link></li>
+          <nav aria-label="Shop">
+            <h2>Shop</h2>
+            <ul>
+              <li>
+                <Link to="/shop">All cakes & bakes</Link>
+              </li>
+              {categories.slice(0, 6).map((c) => (
+                <li key={c._id}>
+                  <Link to={`/category/${c.slug}`}>{c.name}</Link>
+                </li>
+              ))}
             </ul>
-          </div>
+          </nav>
+
+          <nav aria-label="Customer care">
+            <h2>Customer care</h2>
+            <ul>
+              <li>
+                <Link to="/profile">My account</Link>
+              </li>
+              <li>
+                <Link to="/orders">Track orders</Link>
+              </li>
+              <li>
+                <Link to="/wishlist">Wishlist</Link>
+              </li>
+              <li>
+                <Link to="/cart">Cart</Link>
+              </li>
+            </ul>
+          </nav>
         </div>
 
-        {/* Copyright */}
-        <div style={{ textAlign: 'center', paddingTop: '1.5rem', borderTop: '1px solid #143521', fontSize: '0.8rem', color: '#5c6e63' }}>
-          &copy; {new Date().getFullYear()} {siteConfig.brandName}. All rights reserved. Baked fresh with love for every celebration.
-        </div>
+        <p className="footer-legal">© {year} The Cake Era. All rights reserved.</p>
       </div>
     </footer>
   );

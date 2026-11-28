@@ -113,7 +113,7 @@ const calculateOrderTaxBreakdown = async ({
       product: item.product || item._id,
       name: item.name,
       sku: item.sku || '',
-      hsnCode: item.hsnCode || '30049011', // Standard Ayurvedic/Herbal HSN if configured
+      hsnCode: item.hsnCode || '1905', // HSN 1905: bread, pastry, cakes, biscuits and other bakers' wares
       quantity: qty,
       mrp,
       unitPrice,

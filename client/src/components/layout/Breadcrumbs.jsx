@@ -1,29 +1,32 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, Home } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 
+/** items: [{ label, link? }]. The last item is the current page. Render inside a container. */
 const Breadcrumbs = ({ items = [] }) => {
-  if (!items || items.length === 0) return null;
-
+  if (!items.length) return null;
   return (
-    <nav style={{ padding: '0.85rem 0', fontSize: '0.85rem', color: '#5c6e63' }} aria-label="Breadcrumb">
-      <div className="container" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-        <Link to="/" style={{ display: 'flex', alignItems: 'center', color: '#1b4332' }}>
-          <Home size={15} />
-        </Link>
-        {items.map((item, index) => (
-          <React.Fragment key={index}>
-            <ChevronRight size={14} color="#8e9e94" />
-            {item.link ? (
-              <Link to={item.link} style={{ color: '#2d6a4f', fontWeight: 500 }}>
-                {item.label}
-              </Link>
-            ) : (
-              <span style={{ color: '#1b4332', fontWeight: 600 }}>{item.label}</span>
-            )}
-          </React.Fragment>
-        ))}
-      </div>
+    <nav aria-label="Breadcrumb">
+      <ol className="breadcrumbs" style={{ listStyle: 'none', margin: 0 }}>
+        <li>
+          <Link to="/">Home</Link>
+        </li>
+        {items.map((item, i) => {
+          const last = i === items.length - 1;
+          return (
+            <li key={`${item.label}-${i}`} className="row" style={{ gap: 6 }}>
+              <ChevronRight size={14} aria-hidden="true" />
+              {item.link && !last ? (
+                <Link to={item.link}>{item.label}</Link>
+              ) : (
+                <span aria-current={last ? 'page' : undefined} className="truncate" style={{ maxWidth: '60vw' }}>
+                  {item.label}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
     </nav>
   );
 };

@@ -1,10 +1,24 @@
-const { Order, Cart, Address, Product, Payment, Shipment, User } = require('../models');
+const { Order, Cart, Address, Payment } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { calculateShipping, calculateShippingDetails, validatePincode } = require('./shippingService');
 const { calculateTax } = require('./taxService');
 const { generateOrderNumber } = require('../utils/orderNumberGenerator');
 const { validateCoupon, redeemCoupon, releaseCoupon } = require('./couponService');
 const { createNotification } = require('./notificationService');
+const lifecycle = require('./orderLifecycle');
+
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{8,100}$/;
+
+/**
+ * Validate an optional client-supplied idempotency key. Returns '' when absent.
+ */
+const normalizeIdempotencyKey = (key) => {
+  if (key === undefined || key === null || key === '') return '';
+  if (typeof key !== 'string' || !IDEMPOTENCY_KEY_PATTERN.test(key)) {
+    throw new ApiError(400, 'Invalid idempotency key.');
+  }
+  return key;
+};
 
 /**
  * Validates cart and address, calculates complete checkout summary dynamically from DB Product prices.
@@ -24,7 +38,6 @@ const validateAndCalculateCheckout = async (userId, addressId, options = {}) => 
     throw new ApiError(400, 'Invalid shipping address. Please select a valid address from your account.');
   }
 
-  // Validate Indian Pincode format
   if (!validatePincode(validAddress.pincode)) {
     throw new ApiError(400, 'Invalid shipping destination pincode. Must be a valid 6-digit Indian pincode.');
   }
@@ -35,9 +48,11 @@ const validateAndCalculateCheckout = async (userId, addressId, options = {}) => 
   for (const item of cart.items) {
     const prod = item.product;
     if (!prod || prod.isActive === false) {
-      throw new ApiError(400, `One or more items in your cart are no longer available.`);
+      throw new ApiError(400, 'One or more items in your cart are no longer available.');
     }
-
+    if (!Number.isInteger(item.quantity) || item.quantity < 1) {
+      throw new ApiError(400, `Invalid quantity for "${prod.name}". Please update your cart.`);
+    }
     if (prod.stockQuantity < item.quantity) {
       throw new ApiError(
         400,
@@ -67,10 +82,9 @@ const validateAndCalculateCheckout = async (userId, addressId, options = {}) => 
     });
   }
 
-  // Validate coupon discount if provided
   let discount = 0;
   let appliedCouponCode = '';
-  const couponParam = options.couponCode || (typeof options === 'object' ? options.couponCode : '');
+  const couponParam = typeof options === 'object' ? options.couponCode : '';
   if (couponParam) {
     const couponRes = await validateCoupon(userId, couponParam, itemsSnapshot);
     discount = couponRes.discountAmount || 0;
@@ -80,7 +94,7 @@ const validateAndCalculateCheckout = async (userId, addressId, options = {}) => 
     });
   }
 
-  const paymentMethod = typeof options === 'string' ? options : (options?.paymentMethod || 'ONLINE');
+  const paymentMethod = typeof options === 'string' ? options : options?.paymentMethod || 'ONLINE';
   const netSubtotal = Math.max(0, subtotal - discount);
 
   const shippingDetails = await calculateShippingDetails({
@@ -97,7 +111,8 @@ const validateAndCalculateCheckout = async (userId, addressId, options = {}) => 
     throw new ApiError(400, 'Cash on Delivery (COD) is not available for this delivery destination.');
   }
 
-  const shippingCharge = shippingDetails.shippingCharge !== undefined ? shippingDetails.shippingCharge : calculateShipping(netSubtotal, validAddress);
+  const shippingCharge =
+    shippingDetails.shippingCharge !== undefined ? shippingDetails.shippingCharge : calculateShipping(netSubtotal, validAddress);
   const tax = calculateTax(netSubtotal);
   const grandTotal = netSubtotal + shippingCharge + tax;
 
@@ -150,100 +165,133 @@ const previewCheckout = async (userId, addressId, couponCode = '') => {
 };
 
 /**
- * Create Order (COD or Online initiation)
+ * Persist a new order in PAYMENT_PENDING state and reserve its coupon.
+ *
+ * Returns { order, existing } where `existing` is true when an order with the same
+ * (user, idempotencyKey) was already created, in which case nothing new happens.
  */
-const createOrder = async (userId, { addressId, paymentMethod = 'COD', couponCode = '', idempotencyKey = '' }) => {
-  const calc = await validateAndCalculateCheckout(userId, addressId, { paymentMethod, couponCode });
-  const orderNumber = generateOrderNumber();
-
-  const isCOD = paymentMethod === 'COD';
-
-  const order = new Order({
-    orderNumber,
-    user: userId,
-    items: calc.itemsSnapshot,
-    shippingAddress: calc.addressSnapshot,
-    billingAddress: calc.addressSnapshot,
-    subtotal: calc.subtotal,
-    discount: calc.discount,
-    shippingCharge: calc.shippingCharge,
-    tax: calc.tax,
-    grandTotal: calc.grandTotal,
-    paymentMethod: isCOD ? 'COD' : 'ONLINE',
-    paymentStatus: 'PENDING',
-    orderStatus: isCOD ? 'PLACED' : 'PAYMENT_PENDING',
-    idempotencyKey,
-    placedAt: isCOD ? new Date() : null,
-  });
-
-  if (isCOD) {
-    // Atomic inventory deduction with compensation rollback for COD
-    const deductedItems = [];
-    for (const item of calc.itemsSnapshot) {
-      const res = await Product.updateOne(
-        { _id: item.product, stockQuantity: { $gte: item.quantity } },
-        { $inc: { stockQuantity: -item.quantity } }
-      );
-
-      if (res.modifiedCount === 0) {
-        // Rollback any items deducted so far
-        for (const prev of deductedItems) {
-          await Product.updateOne(
-            { _id: prev.product },
-            { $inc: { stockQuantity: prev.quantity } }
-          );
-        }
-        throw new ApiError(
-          409,
-          `Product "${item.name}" is no longer available in the requested quantity. Please update your cart.`
-        );
-      }
-
-      deductedItems.push(item);
-    }
-
-    await order.save();
-
-    // Redeem coupon usage atomically for COD
-    if (calc.appliedCouponCode) {
-      try {
-        await redeemCoupon(calc.appliedCouponCode, userId, order._id);
-      } catch (cErr) {
-        console.warn(`[Coupon Redeem Warning] ${cErr.message}`);
-      }
-    }
-
-    // Create Payment Record for COD
-    await Payment.create({
-      user: userId,
-      order: order._id,
-      provider: 'COD',
-      providerOrderId: `COD_${orderNumber}`,
-      amount: calc.grandTotal,
-      status: 'PENDING',
-      method: 'COD',
-    });
-
-    // Clear cart
-    await Cart.updateOne({ user: userId }, { $set: { items: [] } });
-  } else {
-    await order.save();
+const createPendingOrder = async (userId, { addressId, paymentMethod, couponCode = '', idempotencyKey = '' }) => {
+  const key = normalizeIdempotencyKey(idempotencyKey);
+  if (key) {
+    const existing = await Order.findOne({ user: userId, idempotencyKey: key });
+    if (existing) return { order: existing, existing: true };
   }
 
-  return order;
+  const calc = await validateAndCalculateCheckout(userId, addressId, { paymentMethod, couponCode });
+
+  let order;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      order = await Order.create({
+        orderNumber: generateOrderNumber(),
+        user: userId,
+        items: calc.itemsSnapshot,
+        shippingAddress: calc.addressSnapshot,
+        billingAddress: calc.addressSnapshot,
+        subtotal: calc.subtotal,
+        discount: calc.discount,
+        shippingCharge: calc.shippingCharge,
+        tax: calc.tax,
+        grandTotal: calc.grandTotal,
+        paymentMethod,
+        paymentStatus: 'PENDING',
+        orderStatus: 'PAYMENT_PENDING',
+        idempotencyKey: key,
+        couponCode: calc.appliedCouponCode,
+        inventoryDeducted: false,
+      });
+      break;
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      // Same idempotency key raced in from a parallel request: return that order.
+      if (key && err.keyPattern?.idempotencyKey) {
+        const existing = await Order.findOne({ user: userId, idempotencyKey: key });
+        if (existing) return { order: existing, existing: true };
+      }
+      // Otherwise an order-number collision: retry with a new number.
+      if (attempt === 2) throw err;
+    }
+  }
+
+  if (calc.appliedCouponCode) {
+    try {
+      await redeemCoupon(calc.appliedCouponCode, userId, order._id);
+    } catch (err) {
+      await Order.deleteOne({ _id: order._id });
+      throw err;
+    }
+  }
+
+  return { order, existing: false, calc };
+};
+
+/**
+ * Create an order. COD orders are placed immediately (stock deducted); ONLINE orders are
+ * created as PAYMENT_PENDING and confirmed by the payment flow.
+ */
+const createOrder = async (userId, { addressId, paymentMethod = 'COD', couponCode = '', idempotencyKey = '' }) => {
+  const method = paymentMethod === 'ONLINE' ? 'ONLINE' : 'COD';
+  const { order, existing } = await createPendingOrder(userId, { addressId, paymentMethod: method, couponCode, idempotencyKey });
+  if (existing || method === 'ONLINE') return order;
+
+  // COD: deduct stock, then flip PAYMENT_PENDING → PLACED. If anything fails, undo everything.
+  const stock = await lifecycle.deductInventory(order.items);
+  if (!stock.ok) {
+    if (order.couponCode) await releaseCoupon(order.couponCode, order._id);
+    await Order.deleteOne({ _id: order._id });
+    throw new ApiError(
+      409,
+      `Product "${stock.failedItem.name}" is no longer available in the requested quantity. Please update your cart.`
+    );
+  }
+
+  const placed = await Order.findOneAndUpdate(
+    { _id: order._id, orderStatus: 'PAYMENT_PENDING' },
+    { $set: { orderStatus: 'PLACED', placedAt: new Date(), inventoryDeducted: true } },
+    { new: true }
+  );
+  if (!placed) {
+    // Cancelled in the instant between creation and placement: give the stock back.
+    await lifecycle.incrementInventory(order.items);
+    throw new ApiError(409, 'Order could not be placed. Please try again.');
+  }
+
+  await Payment.create({
+    user: userId,
+    order: placed._id,
+    provider: 'COD',
+    providerOrderId: `COD_${placed.orderNumber}`,
+    amount: placed.grandTotal,
+    status: 'PENDING',
+    method: 'COD',
+  });
+
+  await Cart.updateOne({ user: userId }, { $set: { items: [] } });
+
+  await createNotification({
+    user: userId,
+    title: 'Order Placed',
+    message: `Your order #${placed.orderNumber} has been placed. Pay ₹${placed.grandTotal} on delivery.`,
+    type: 'ORDER_PLACED',
+    order: placed._id,
+    orderNumber: placed.orderNumber,
+    referenceId: `ORDER_PLACED_${placed.orderNumber}`,
+  });
+
+  return placed;
 };
 
 /**
  * Get User Order History
  */
 const getUserOrders = async (userId, page = 1, limit = 10) => {
-  const p = Math.max(1, parseInt(page) || 1);
-  const l = Math.min(50, Math.max(1, parseInt(limit) || 10));
+  const p = Math.max(1, parseInt(page, 10) || 1);
+  const l = Math.min(50, Math.max(1, parseInt(limit, 10) || 10));
   const skip = (p - 1) * l;
 
   const filter = { user: userId };
   const [orders, total] = await Promise.all([
-    Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(l).lean(),
+    Order.find(filter).select('-idempotencyKey').sort({ createdAt: -1 }).skip(skip).limit(l).lean(),
     Order.countDocuments(filter),
   ]);
 
@@ -262,7 +310,8 @@ const getUserOrders = async (userId, page = 1, limit = 10) => {
  * Get Order Details with Strict IDOR check
  */
 const getOrderByNumber = async (userId, orderNumber) => {
-  const order = await Order.findOne({ orderNumber, user: userId }).lean();
+  if (typeof orderNumber !== 'string') throw new ApiError(404, 'Order not found.');
+  const order = await Order.findOne({ orderNumber: orderNumber.toUpperCase(), user: userId }).select('-idempotencyKey').lean();
   if (!order) {
     throw new ApiError(404, 'Order not found.');
   }
@@ -270,105 +319,24 @@ const getOrderByNumber = async (userId, orderNumber) => {
 };
 
 /**
- * Cancel Order with strict idempotency and refund pending workflow
+ * Customer cancellation. Atomic and idempotent; see orderLifecycle.cancelOrder.
  */
 const cancelOrder = async (userId, orderNumber, reason = '') => {
-  const order = await Order.findOne({ orderNumber, user: userId });
-  if (!order) {
-    throw new ApiError(404, 'Order not found.');
-  }
-
-  if (order.orderStatus === 'CANCELLED') {
-    throw new ApiError(400, 'Order is already cancelled.');
-  }
-
-  const cancellableStatuses = ['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'PROCESSING', 'PACKED'];
-  if (!cancellableStatuses.includes(order.orderStatus)) {
-    throw new ApiError(
-      400,
-      `Order cannot be cancelled in its current state (${order.orderStatus}). Shipped or delivered orders cannot be cancelled.`
-    );
-  }
-
-  const wasStockDeducted =
-    order.orderStatus === 'CONFIRMED' ||
-    order.orderStatus === 'PROCESSING' ||
-    order.orderStatus === 'PACKED' ||
-    order.paymentMethod === 'COD';
-
-  const isOnlinePaid = order.paymentMethod === 'ONLINE' && order.paymentStatus === 'PAID';
-
-  order.orderStatus = 'CANCELLED';
-  order.cancelledAt = new Date();
-  order.cancelReason = reason || 'Cancelled by customer';
-
-  if (isOnlinePaid) {
-    order.paymentStatus = 'REFUND_PENDING';
-
-    await Payment.findOneAndUpdate(
-      { order: order._id },
-      {
-        $set: {
-          status: 'REFUND_PENDING',
-          refundStatus: 'PENDING',
-          refundAmount: order.grandTotal,
-          refundReason: reason || 'Customer cancellation',
-        },
-      }
-    );
-
-    // Notify administrators of pending refund action
-    const admins = await User.find({ role: 'admin' }).select('_id');
-    for (const admin of admins) {
-      await createNotification({
-        user: admin._id,
-        title: 'Action Required: Order Refund Pending',
-        message: `Paid order #${order.orderNumber} (₹${order.grandTotal}) was cancelled. Customer refund requires processing.`,
-        type: 'PAYMENT_FAILED',
-        order: order._id,
-        orderNumber: order.orderNumber,
-        referenceId: `ADMIN_REFUND_REQ_${order.orderNumber}`,
-      });
-    }
-
-    // Notify customer
-    await createNotification({
-      user: userId,
-      title: 'Order Cancelled — Refund Pending',
-      message: `Your order #${order.orderNumber} has been cancelled. A refund of ₹${order.grandTotal} is being processed.`,
-      type: 'ORDER_CONFIRMED',
-      order: order._id,
-      orderNumber: order.orderNumber,
-      referenceId: `CUST_CANCEL_REFUND_${order.orderNumber}`,
-    });
-  }
-
-  await order.save();
-
-  // Cancel any associated shipment record
-  await Shipment.updateOne({ order: order._id }, { $set: { shipmentStatus: 'CANCELLED' } });
-
-  // Restore inventory exactly once
-  if (wasStockDeducted && order.items && order.items.length > 0) {
-    for (const item of order.items) {
-      await Product.updateOne({ _id: item.product }, { $inc: { stockQuantity: item.quantity } });
-    }
-  }
-
-  // Release coupon usage if coupon was redeemed
-  const usedCoupon = order.items.find((i) => i.couponCode)?.couponCode;
-  if (usedCoupon) {
-    await releaseCoupon(usedCoupon, order._id);
-  }
-
-  return order;
+  if (typeof orderNumber !== 'string') throw new ApiError(404, 'Order not found.');
+  const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 500) : '';
+  return lifecycle.cancelOrder(
+    { orderNumber: orderNumber.toUpperCase(), user: userId },
+    { reason: cleanReason || 'Cancelled by customer', by: 'CUSTOMER' }
+  );
 };
 
 module.exports = {
   previewCheckout,
   createOrder,
+  createPendingOrder,
   getUserOrders,
   getOrderByNumber,
   cancelOrder,
   validateAndCalculateCheckout,
+  normalizeIdempotencyKey,
 };

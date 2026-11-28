@@ -1,11 +1,18 @@
 const productService = require('../services/productService');
 const { sendSuccess, sendPaginatedSuccess } = require('../utils/apiResponse');
+const { rewriteProductMedia } = require('../utils/media');
 
 // Public catalog listing
 const getProducts = async (req, res, next) => {
   try {
     const { products, pagination } = await productService.getPublicProductsCatalog(req.query);
-    return sendPaginatedSuccess(res, 200, 'Catalog products fetched successfully', products, pagination);
+    return sendPaginatedSuccess(
+      res,
+      200,
+      'Catalog products fetched successfully',
+      products.map((p) => rewriteProductMedia(p, req)),
+      pagination
+    );
   } catch (error) {
     next(error);
   }
@@ -16,7 +23,7 @@ const getProductBySlug = async (req, res, next) => {
   try {
     const identifier = req.params.slug || req.params.id || req.params.productId;
     const product = await productService.getPublicProductBySlug(identifier);
-    return sendSuccess(res, 200, 'Product details fetched successfully', product);
+    return sendSuccess(res, 200, 'Product details fetched successfully', rewriteProductMedia(product, req));
   } catch (error) {
     next(error);
   }

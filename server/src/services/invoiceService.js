@@ -2,6 +2,7 @@ const PDFDocument = require('pdfkit');
 const { Order, Invoice, StoreSettings, User, Product } = require('../models');
 const { calculateOrderTaxBreakdown, roundPaise } = require('./taxService');
 const ApiError = require('../utils/ApiError');
+const { searchTerm } = require('../utils/queryHelpers');
 
 /**
  * Generate unique atomic invoice number
@@ -68,7 +69,7 @@ const getOrCreateInvoiceForOrder = async (orderNumber, userId = null, isAdmin = 
 
   // Strict IDOR ownership check for customers
   if (!isAdmin && userId && String(order.user._id || order.user) !== String(userId)) {
-    throw new ApiError(403, 'Forbidden: You do not have access to this order invoice.');
+    throw new ApiError(404, 'Order not found.'); // same as a missing order, so order numbers can't be probed
   }
 
   // Invoicing eligibility: Paid, Confirmed, Processing, Packed, Shipped, Delivered, or Placed COD
@@ -84,41 +85,23 @@ const getOrCreateInvoiceForOrder = async (orderNumber, userId = null, isAdmin = 
   }
 
   // Retrieve current store settings for seller snapshot
-  let settings = await StoreSettings.findOne().lean();
-  if (!settings) {
-    settings = {
-      legalBusinessName: 'Herbal Essence Private Limited',
-      businessAddress: {
-        addressLine1: 'Plot 42, Herbal Knowledge Park',
-        addressLine2: 'MIDC Industrial Area',
-        city: 'Mumbai',
-        state: 'Maharashtra',
-        stateCode: '27',
-        pincode: '400093',
-        country: 'India',
-      },
-      gstin: '',
-      stateCode: '27',
-      stateName: 'Maharashtra',
-      invoicePrefix: 'INV',
-      invoiceContactPhone: '+91 98765 43210',
-      invoiceContactEmail: 'billing@herbal.com',
-      pricesIncludeTax: true,
-    };
-  }
-
-  const sellerAddressStr = settings.businessAddress
-    ? `${settings.businessAddress.addressLine1 || ''}, ${settings.businessAddress.addressLine2 || ''}, ${settings.businessAddress.city || ''}, ${settings.businessAddress.state || ''} - ${settings.businessAddress.pincode || ''}`
-    : 'Plot 42, Herbal Knowledge Park, MIDC, Mumbai, Maharashtra - 400093';
+  // Seller details come only from Store Settings. Nothing fictional is ever printed: missing
+  // fields stay blank so the admin notices and fills them in under Admin → Settings.
+  const settings = (await StoreSettings.findOne().lean()) || {};
+  const addr = settings.businessAddress || {};
+  const sellerAddressStr = [addr.addressLine1, addr.addressLine2, addr.city, [addr.state, addr.pincode].filter(Boolean).join(' - ')]
+    .map((part) => (part || '').trim())
+    .filter(Boolean)
+    .join(', ');
 
   const sellerSnapshot = {
-    legalBusinessName: settings.legalBusinessName || 'Herbal Essence Private Limited',
+    legalBusinessName: settings.legalBusinessName || settings.storeName || 'The Cake Era',
     businessAddress: sellerAddressStr,
     gstin: settings.gstin || '',
-    stateCode: settings.stateCode || '27',
-    stateName: settings.stateName || 'Maharashtra',
-    email: settings.invoiceContactEmail || 'billing@herbal.com',
-    phone: settings.invoiceContactPhone || '+91 98765 43210',
+    stateCode: settings.stateCode || addr.stateCode || '',
+    stateName: settings.stateName || addr.state || '',
+    email: settings.invoiceContactEmail || settings.supportEmail || '',
+    phone: settings.invoiceContactPhone || settings.supportPhone || '',
   };
 
   const buyerAddr = order.shippingAddress;
@@ -428,8 +411,8 @@ const listAdminInvoices = async (queryParams = {}) => {
   const skip = (page - 1) * limit;
 
   const filter = {};
-  if (queryParams.search) {
-    const s = queryParams.search.trim();
+  const s = searchTerm(queryParams.search);
+  if (s) {
     filter.$or = [
       { invoiceNumber: { $regex: s, $options: 'i' } },
       { orderNumber: { $regex: s, $options: 'i' } },
@@ -437,7 +420,7 @@ const listAdminInvoices = async (queryParams = {}) => {
       { 'buyerSnapshot.phone': { $regex: s, $options: 'i' } },
     ];
   }
-  if (queryParams.status) {
+  if (typeof queryParams.status === 'string' && queryParams.status) {
     filter.status = queryParams.status;
   }
   if (queryParams.from || queryParams.to) {

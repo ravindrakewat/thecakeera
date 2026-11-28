@@ -13,7 +13,7 @@ const getCart = async (req, res, next) => {
 const addItem = async (req, res, next) => {
   try {
     const { productId, quantity } = req.body;
-    const cart = await cartService.addItemToCart(req.user._id, productId, quantity || 1);
+    const cart = await cartService.addItemToCart(req.user._id, productId, quantity === undefined ? 1 : quantity);
     return sendSuccess(res, 200, 'Item added to cart successfully', cart);
   } catch (error) {
     next(error);

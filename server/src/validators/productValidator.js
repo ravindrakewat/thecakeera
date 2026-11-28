@@ -37,6 +37,9 @@ const ALLOWED_PRODUCT_FIELDS = [
   'botanicalAnimatedImage',
   'showPromoSlider',
   'promoSliderImages',
+  'hsnCode',
+  'gstRate',
+  'taxInclusive',
 ];
 
 const validateProductCreate = (req, res, next) => {

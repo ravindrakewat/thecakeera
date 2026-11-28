@@ -85,8 +85,8 @@ export const deleteAdminCoupon = async (id) => {
   return response.data;
 };
 
-export const getAdminReviews = async () => {
-  const response = await api.get('/admin/reviews');
+export const getAdminReviews = async (params = {}) => {
+  const response = await api.get('/admin/reviews', { params });
   return response.data;
 };
 

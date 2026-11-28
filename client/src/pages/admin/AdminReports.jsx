@@ -1,172 +1,189 @@
-﻿import React, { useEffect, useState } from 'react';
+﻿import React, { useCallback, useEffect, useState } from 'react';
+import { Download } from 'lucide-react';
 import adminService from '../../services/adminService';
-import AdminStatCard from '../../components/admin/AdminStatCard';
-import AdminTable from '../../components/admin/AdminTable';
-import AdminStatusBadge from '../../components/admin/AdminStatusBadge';
-import { siteConfig } from '../../config/siteConfig';
-import { Calendar, BarChart2, DollarSign, Tag, Truck, ShieldAlert } from 'lucide-react';
+import { PageHeader, Panel, StatCard, Toolbar, DataTable } from '../../components/admin/AdminUI';
+import { ErrorState, StatusBadge } from '../../components/ui';
+import { errorMessage, formatINR } from '../../utils/format';
+
+const iso = (d) => d.toISOString().slice(0, 10);
+const PRESETS = [
+  ['7', 'Last 7 days'],
+  ['30', 'Last 30 days'],
+  ['90', 'Last 90 days'],
+  ['365', 'Last 12 months'],
+];
+
+const downloadCsv = (filename, rows) => {
+  const csv = rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  const url = URL.createObjectURL(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+};
 
 const AdminReports = () => {
-  const [salesReport, setSalesReport] = useState(null);
-  const [inventoryReport, setInventoryReport] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const today = new Date();
+  const [range, setRange] = useState({ from: iso(new Date(today.getTime() - 29 * 86400000)), to: iso(today) });
+  const [sales, setSales] = useState(null);
+  const [inventory, setInventory] = useState(null);
+  const [error, setError] = useState('');
 
-  // Date Filters
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-
-  const fetchReports = async (fromDate = from, toDate = to) => {
+  const load = useCallback(async () => {
+    setError('');
+    setSales(null);
     try {
-      setLoading(true);
-      const [sRes, iRes] = await Promise.all([
-        adminService.getSalesReport(fromDate, toDate),
-        adminService.getInventoryReport(),
-      ]);
-      setSalesReport(sRes.data);
-      setInventoryReport(iRes.data);
+      const [s, i] = await Promise.all([adminService.getSalesReport(range.from, range.to), adminService.getInventoryReport()]);
+      setSales(s.data);
+      setInventory(i.data);
     } catch (err) {
-      console.error('Failed to fetch reports', err);
-    } finally {
-      setLoading(false);
+      setError(errorMessage(err, 'Could not build the report.'));
     }
-  };
+  }, [range]);
 
   useEffect(() => {
-    fetchReports();
-  }, []);
+    load();
+  }, [load]);
 
-  const handleFilterSubmit = (e) => {
-    e.preventDefault();
-    fetchReports(from, to);
-  };
+  const preset = (days) => setRange({ from: iso(new Date(Date.now() - (Number(days) - 1) * 86400000)), to: iso(new Date()) });
 
-  const lowStockColumns = [
-    { header: 'Product Name', accessor: 'name' },
-    { header: 'SKU', accessor: 'sku' },
-    {
-      header: 'Current Stock',
-      render: (row) => <strong style={{ color: '#e53e3e' }}>{row.stockQuantity} units</strong>,
-    },
-    {
-      header: 'Status',
-      render: (row) => <AdminStatusBadge status={row.stockStatus} />,
-    },
-    {
-      header: 'Selling Price',
-      render: (row) => `${siteConfig.currency}${row.sellingPrice || 0}`,
-    },
-  ];
-
-  if (loading) {
-    return <div style={{ padding: '2rem', color: '#5c6e63' }}>Generating business reports...</div>;
-  }
+  if (error) return <ErrorState message={error} onRetry={load} />;
+  const s = sales || {};
+  const loading = !sales;
 
   return (
-    <div>
-      <div style={{ marginBottom: '1.5rem' }}>
-        <h1 style={{ fontSize: '1.8rem', color: '#1b4332', margin: 0 }}>Business & Financial Reports</h1>
-        <p style={{ color: '#5c6e63', margin: '0.25rem 0 0', fontSize: '0.9rem' }}>
-          Real-time backend aggregations for sales performance & inventory status
-        </p>
+    <>
+      <PageHeader
+        title="Reports"
+        description="Sales from placed orders, excluding cancelled, unpaid and refunded ones."
+        actions={
+          sales && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                downloadCsv(`sales-${range.from}-to-${range.to}.csv`, [
+                  ['Metric', 'Value'],
+                  ['From', range.from],
+                  ['To', range.to],
+                  ['Orders', s.totalOrders],
+                  ['Gross sales', s.grossSales],
+                  ['Discounts', s.discount],
+                  ['Delivery charges', s.shipping],
+                  ['Tax', s.tax],
+                  ['Net sales', s.netSales],
+                  ['Average order value', s.averageOrderValue],
+                  [],
+                  ['Top product', 'Units', 'Revenue'],
+                  ...(s.topProducts || []).map((p) => [p.name, p.quantity, p.revenue]),
+                ])
+              }
+            >
+              <Download size={15} /> Export CSV
+            </button>
+          )
+        }
+      />
+      <Toolbar>
+        <div className="chip-row" role="group" aria-label="Date presets">
+          {PRESETS.map(([d, label]) => (
+            <button key={d} type="button" className="chip" onClick={() => preset(d)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <label className="row text-sm" style={{ gap: 6 }}>
+          From
+          <input className="input input-sm" type="date" value={range.from} max={range.to} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} style={{ width: 'auto' }} />
+        </label>
+        <label className="row text-sm" style={{ gap: 6 }}>
+          To
+          <input className="input input-sm" type="date" value={range.to} min={range.from} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} style={{ width: 'auto' }} />
+        </label>
+      </Toolbar>
+
+      <div className="stat-grid">
+        <StatCard label="Net sales" value={formatINR(s.netSales)} hint="What customers paid, incl. delivery & tax" loading={loading} />
+        <StatCard label="Orders" value={s.totalOrders} loading={loading} />
+        <StatCard label="Average order" value={formatINR(s.averageOrderValue)} loading={loading} />
+        <StatCard label="Discounts given" value={formatINR(s.discount)} loading={loading} tone="gold" />
       </div>
 
-      {/* Date Filter Bar */}
-      <div style={{ backgroundColor: '#fff', padding: '1rem 1.25rem', borderRadius: '12px', border: '1px solid #e2e8e4', marginBottom: '2rem' }}>
-        <form onSubmit={handleFilterSubmit} style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Calendar size={18} color="#52b788" />
-            <span style={{ fontSize: '0.9rem', fontWeight: 600, color: '#1b4332' }}>Date Range Filter:</span>
-          </div>
-          <input
-            type="date"
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-            style={{ padding: '0.4rem 0.75rem', borderRadius: '8px', border: '1px solid #c8d6ce', fontSize: '0.85rem' }}
+      <div className="admin-grid-2">
+        <Panel title="Top products" padded={false}>
+          <DataTable
+            loading={loading}
+            rows={(s.topProducts || []).map((p, i) => ({ ...p, _id: p._id || i }))}
+            empty={{ title: 'No sales in this period' }}
+            columns={[
+              { key: 'name', header: 'Product', render: (p) => <span className="cell-title">{p.name}</span> },
+              { key: 'quantity', header: 'Units', align: 'right' },
+              { key: 'revenue', header: 'Revenue', align: 'right', render: (p) => <strong>{formatINR(p.revenue)}</strong> },
+            ]}
           />
-          <span style={{ color: '#5c6e63' }}>to</span>
-          <input
-            type="date"
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-            style={{ padding: '0.4rem 0.75rem', borderRadius: '8px', border: '1px solid #c8d6ce', fontSize: '0.85rem' }}
-          />
-          <button type="submit" style={{ padding: '0.45rem 1rem', borderRadius: '8px', border: 'none', backgroundColor: '#1b4332', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: '0.85rem' }}>
-            Apply Filter
-          </button>
-        </form>
+        </Panel>
+        <div>
+          <Panel title="Breakdown">
+            <dl className="kv">
+              <dt>Gross sales</dt>
+              <dd>{formatINR(s.grossSales)}</dd>
+              <dt>Discounts</dt>
+              <dd>−{formatINR(s.discount)}</dd>
+              <dt>Delivery charges</dt>
+              <dd>{formatINR(s.shipping)}</dd>
+              <dt>Tax</dt>
+              <dd>{formatINR(s.tax)}</dd>
+              <dt>Net sales</dt>
+              <dd>{formatINR(s.netSales)}</dd>
+            </dl>
+            {(s.byPaymentMethod || []).length > 0 && (
+              <ul className="list-plain list-rows" style={{ marginTop: 'var(--space-4)' }}>
+                {s.byPaymentMethod.map((m) => (
+                  <li key={m._id}>
+                    <span>{m._id === 'COD' ? 'Cash on delivery' : 'Online'}</span>
+                    <span>
+                      {m.orders} orders · <strong>{formatINR(m.revenue)}</strong>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+          <Panel title="Stock">
+            {inventory ? (
+              <>
+                <dl className="kv">
+                  <dt>Products</dt>
+                  <dd>{inventory.totalProducts}</dd>
+                  <dt>In stock</dt>
+                  <dd>{inventory.inStock}</dd>
+                  <dt>Low stock</dt>
+                  <dd>{inventory.lowStock}</dd>
+                  <dt>Out of stock</dt>
+                  <dd>{inventory.outOfStock}</dd>
+                </dl>
+                {inventory.topLowStock?.length > 0 && (
+                  <ul className="list-plain list-rows" style={{ marginTop: 'var(--space-4)' }}>
+                    {inventory.topLowStock.map((p) => (
+                      <li key={p._id}>
+                        <span className="truncate">{p.name}</span>
+                        <span className="row" style={{ gap: 6 }}>
+                          <strong>{p.stockQuantity}</strong>
+                          <StatusBadge status={p.stockStatus} kind="stock" />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <div className="skeleton" style={{ height: 120 }} />
+            )}
+          </Panel>
+        </div>
       </div>
-
-      {/* Section 1: Financial Sales Breakdown */}
-      <h3 style={{ color: '#1b4332', fontSize: '1.2rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-        <DollarSign size={20} color="#52b788" /> Financial Sales Breakdown
-      </h3>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.25rem', marginBottom: '2.5rem' }}>
-        <AdminStatCard
-          title="Net Revenue" value={`${siteConfig.currency}${(salesReport?.netSales || 0).toLocaleString('en-IN')}`}
-          icon={BarChart2}
-          color="#1b4332"
-          bg="#d8f3dc"
-          subtitle="Final received amount"
-        />
-        <AdminStatCard
-          title="Gross Catalog Sales" value={`${siteConfig.currency}${(salesReport?.grossSales || 0).toLocaleString('en-IN')}`}
-          icon={DollarSign}
-          color="#2b6cb0"
-          bg="#ebf8ff"
-        />
-        <AdminStatCard
-          title="Discounts Given" value={`${siteConfig.currency}${(salesReport?.discount || 0).toLocaleString('en-IN')}`}
-          icon={Tag}
-          color="#d69e2e"
-          bg="#fefcbf"
-        />
-        <AdminStatCard
-          title="Collected Shipping" value={`${siteConfig.currency}${(salesReport?.shipping || 0).toLocaleString('en-IN')}`}
-          icon={Truck}
-          color="#805ad5"
-          bg="#faf5ff"
-        />
-      </div>
-
-      {/* Section 2: Inventory Breakdown */}
-      <h3 style={{ color: '#1b4332', fontSize: '1.2rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-        <ShieldAlert size={20} color="#e63946" /> Inventory Distribution Summary
-      </h3>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.25rem', marginBottom: '2rem' }}>
-        <AdminStatCard
-          title="Total Products"
-          value={inventoryReport?.totalProducts || 0}
-          color="#1b4332"
-          bg="#f4f9f6"
-        />
-        <AdminStatCard
-          title="Healthy Stock"
-          value={inventoryReport?.inStock || 0}
-          color="#52b788"
-          bg="#d8f3dc"
-        />
-        <AdminStatCard
-          title="Low Stock Alert"
-          value={inventoryReport?.lowStock || 0}
-          color="#d69e2e"
-          bg="#fefcbf"
-        />
-        <AdminStatCard
-          title="Out of Stock"
-          value={inventoryReport?.outOfStock || 0}
-          color="#e53e3e"
-          bg="#fff5f5"
-        />
-      </div>
-
-      {/* Top Low Stock Table */}
-      <div style={{ backgroundColor: '#fff', borderRadius: '16px', padding: '1.5rem', border: '1px solid #e2e8e4' }}>
-        <h4 style={{ margin: '0 0 1rem', color: '#1b4332' }}>Priority Low Stock Products</h4>
-        <AdminTable columns={lowStockColumns} data={inventoryReport?.topLowStock || []} emptyMessage="No low stock items reported." />
-      </div>
-    </div>
+    </>
   );
 };
 

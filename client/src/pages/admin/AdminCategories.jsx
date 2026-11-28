@@ -1,168 +1,256 @@
-﻿import React, { useEffect, useState } from 'react';
-import categoryService from '../../services/categoryService';
-import AdminTable from '../../components/admin/AdminTable';
-import AdminStatusBadge from '../../components/admin/AdminStatusBadge';
-import { Plus, Edit, Trash2, X, Save } from 'lucide-react';
+﻿import React, { useCallback, useEffect, useState } from 'react';
+import { Plus, Pencil, Trash2, Eye, EyeOff, ImagePlus } from 'lucide-react';
+import { categoryService } from '../../services/categoryService';
+import { PageHeader, DataTable, useToast } from '../../components/admin/AdminUI';
+import { compressImage } from '../../components/admin/ProductForm';
+import { ConfirmDialog, Field, Modal } from '../../components/ui';
+import { errorMessage } from '../../utils/format';
+import API from '../../services/api';
 
-const AdminCategories = () => {
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
-  const [editingCategory, setEditingCategory] = useState(null);
+const slugify = (s) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 
-  const [form, setForm] = useState({
-    name: '',
-    slug: '',
-    description: '',
-    image: '',
-    isActive: true,
+const CategoryForm = ({ initial, onSubmit, onCancel }) => {
+  const [f, setF] = useState({
+    name: initial?.name || '',
+    slug: initial?.slug || '',
+    description: initial?.description || '',
+    image: initial?.image || '',
+    sortOrder: initial?.sortOrder ?? 0,
+    isActive: initial?.isActive !== false,
   });
-
-  const fetchCategories = async () => {
-    try {
-      setLoading(true);
-      const res = await categoryService.getAllCategories();
-      setCategories(res.data || []);
-    } catch (err) {
-      console.error('Failed to fetch categories', err);
-    } finally {
-      setLoading(false);
-    }
+  const [slugTouched, setSlugTouched] = useState(Boolean(initial));
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => {
+    const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    setF((p) => ({ ...p, [k]: v, ...(k === 'name' && !slugTouched ? { slug: slugify(v) } : {}) }));
   };
 
-  useEffect(() => {
-    fetchCategories();
-  }, []);
-
-  const handleOpenCreate = () => {
-    setEditingCategory(null);
-    setForm({ name: '', slug: '', description: '', image: '', isActive: true });
-    setShowModal(true);
-  };
-
-  const handleOpenEdit = (cat) => {
-    setEditingCategory(cat);
-    setForm({
-      name: cat.name || '',
-      slug: cat.slug || '',
-      description: cat.description || '',
-      image: cat.image || '',
-      isActive: cat.isActive !== undefined ? cat.isActive : true,
-    });
-    setShowModal(true);
-  };
-
-  const handleSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    if (!f.name.trim()) return setError('Enter a category name.');
+    setBusy(true);
+    setError('');
     try {
-      if (editingCategory) {
-        await categoryService.updateCategory(editingCategory._id, form);
-      } else {
-        await categoryService.createCategory(form);
-      }
-      setShowModal(false);
-      fetchCategories();
+      await onSubmit({ ...f, name: f.name.trim(), slug: f.slug || slugify(f.name), sortOrder: Number(f.sortOrder) || 0 });
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to save category');
+      setError(err.message);
+      setBusy(false);
     }
   };
-
-  const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this category?')) return;
-    try {
-      await categoryService.deleteCategory(id);
-      fetchCategories();
-    } catch (err) {
-      alert(err.response?.data?.message || 'Cannot delete category with associated products.');
-    }
-  };
-
-  const columns = [
-    {
-      header: 'Category Name',
-      render: (row) => (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          {row.image && <img src={row.image} alt={row.name} style={{ width: '36px', height: '36px', borderRadius: '6px', objectFit: 'cover' }} />}
-          <div>
-            <strong style={{ color: '#1b4332', fontSize: '0.9rem' }}>{row.name}</strong>
-            <span style={{ fontSize: '0.75rem', color: '#8e9e94', display: 'block' }}>/{row.slug}</span>
-          </div>
-        </div>
-      ),
-    },
-    { header: 'Description', accessor: 'description' },
-    {
-      header: 'Status',
-      render: (row) => <AdminStatusBadge status={row.isActive} />,
-    },
-    {
-      header: 'Actions',
-      render: (row) => (
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button onClick={() => handleOpenEdit(row)} style={{ padding: '0.35rem', borderRadius: '6px', border: '1px solid #1b4332', color: '#1b4332', background: 'none', cursor: 'pointer' }}>
-            <Edit size={16} />
-          </button>
-          <button onClick={() => handleDelete(row._id)} style={{ padding: '0.35rem', borderRadius: '6px', border: '1px solid #e63946', color: '#e63946', background: 'none', cursor: 'pointer' }}>
-            <Trash2 size={16} />
-          </button>
-        </div>
-      ),
-    },
-  ];
 
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.8rem', color: '#1b4332', margin: 0 }}>Category Management</h1>
-          <p style={{ color: '#5c6e63', margin: '0.25rem 0 0', fontSize: '0.9rem' }}>Organize store catalog hierarchy</p>
+    <form onSubmit={submit} className="stack" noValidate>
+      <div className="form-grid">
+        <Field label="Name" required>
+          <input className="input" value={f.name} onChange={set('name')} autoFocus />
+        </Field>
+        <Field label="URL slug" hint={`/category/${f.slug || '…'}`}>
+          <input
+            className="input"
+            value={f.slug}
+            onChange={(e) => {
+              setSlugTouched(true);
+              setF((p) => ({ ...p, slug: slugify(e.target.value) }));
+            }}
+          />
+        </Field>
+        <Field label="Description" className="span-2" hint="Shown at the top of the category page">
+          <textarea className="textarea" value={f.description} onChange={set('description')} />
+        </Field>
+        <Field label="Display order" hint="Lower numbers appear first">
+          <input className="input" type="number" value={f.sortOrder} onChange={set('sortOrder')} />
+        </Field>
+        <div className="field">
+          <span className="field-label">Visibility</span>
+          <label className="switch">
+            <input type="checkbox" role="switch" checked={f.isActive} onChange={set('isActive')} /> Visible in store
+          </label>
         </div>
-        <button onClick={handleOpenCreate} style={{ backgroundColor: '#1b4332', color: '#fff', padding: '0.65rem 1.25rem', borderRadius: '10px', border: 'none', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Plus size={18} /> Add Category
-        </button>
       </div>
-
-      <AdminTable columns={columns} data={categories} loading={loading} />
-
-      {/* Modal for Add / Edit */}
-      {showModal && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)' }}>
-          <div style={{ backgroundColor: '#fff', borderRadius: '16px', padding: '1.75rem', width: '90%', maxWidth: '500px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ margin: 0, color: '#1b4332' }}>{editingCategory ? 'Edit Category' : 'Create Category'}</h3>
-              <button onClick={() => setShowModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={20} /></button>
-            </div>
-
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Category Name *</label>
-                <input type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value, slug: e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-') })} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Slug *</label>
-                <input type="text" required value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Description</label>
-                <textarea rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Image URL</label>
-                <input type="text" value={form.image} onChange={(e) => setForm({ ...form, image: e.target.value })} placeholder="https://example.com/category.jpg" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-              </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, color: '#1b4332', cursor: 'pointer' }}>
-                <input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} style={{ accentColor: '#1b4332' }} />
-                Active Category
-              </label>
-
-              <button type="submit" style={{ backgroundColor: '#1b4332', color: '#fff', padding: '0.75rem', borderRadius: '8px', border: 'none', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <Save size={18} /> Save Category
+      <div className="field">
+        <span className="field-label">Image</span>
+        <div className="row" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          {f.image && <img src={f.image} alt="" width="96" height="120" style={{ width: 96, height: 120, objectFit: 'cover', borderRadius: 10 }} />}
+          <div className="stack" style={{ flex: 1, minWidth: 220, '--stack': 'var(--space-2)' }}>
+            <label className="btn btn-sm" style={{ alignSelf: 'flex-start' }}>
+              <ImagePlus size={15} /> Upload image
+              <input
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  try {
+                    const img = await compressImage(file, 900);
+                    setF((p) => ({ ...p, image: img }));
+                  } catch (err) {
+                    setError(err.message);
+                  }
+                }}
+              />
+            </label>
+            <input className="input input-sm" type="url" placeholder="…or paste an image link" value={f.image.startsWith('data:') ? '' : f.image} onChange={set('image')} aria-label="Image link" />
+            {f.image && (
+              <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setF((p) => ({ ...p, image: '' }))}>
+                Remove image
               </button>
-            </form>
+            )}
           </div>
         </div>
+      </div>
+      {error && (
+        <p className="alert alert-danger" role="alert">
+          {error}
+        </p>
       )}
-    </div>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy && <span className="spinner" aria-hidden="true" />} Save category
+        </button>
+      </div>
+    </form>
+  );
+};
+
+const AdminCategories = () => {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [toast, toastNode] = useToast();
+
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const res = await categoryService.getAllCategoriesAdmin();
+      setRows(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      setError(errorMessage(err, 'Could not load categories.'));
+      setRows([]);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const save = async (data) => {
+    try {
+      if (editing === 'new') await categoryService.createCategory(data);
+      else await categoryService.updateCategory(editing._id, data);
+      toast(editing === 'new' ? 'Category created' : 'Category saved');
+      setEditing(null);
+      await load();
+    } catch (err) {
+      throw new Error(errorMessage(err));
+    }
+  };
+
+  const toggle = async (c) => {
+    setBusy(c._id);
+    try {
+      await API.patch(`/categories/${c._id}/status`, { isActive: !c.isActive });
+      toast(c.isActive ? `${c.name} hidden` : `${c.name} visible`);
+      await load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const remove = async () => {
+    setBusy('delete');
+    try {
+      await categoryService.deleteCategory(deleting._id);
+      toast('Category deleted');
+      setDeleting(null);
+      await load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+      setDeleting(null);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Categories"
+        description="How products are grouped in the store."
+        actions={
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditing('new')}>
+            <Plus size={16} /> Add category
+          </button>
+        }
+      />
+      <DataTable
+        caption="Categories"
+        loading={rows === null}
+        error={error}
+        onRetry={load}
+        rows={rows || []}
+        empty={{ title: 'No categories yet', message: 'Create a category before adding products.' }}
+        columns={[
+          {
+            key: 'name',
+            header: 'Category',
+            render: (c) => (
+              <div className="cell-main">
+                <img className="cell-thumb" src={c.image || '/logo.png'} alt="" width="44" height="44" loading="lazy" />
+                <div>
+                  <button type="button" className="cell-title" style={{ textAlign: 'left' }} onClick={() => setEditing(c)}>
+                    {c.name}
+                  </button>
+                  <div className="cell-sub">/{c.slug}</div>
+                </div>
+              </div>
+            ),
+          },
+          { key: 'description', header: 'Description', hideOnMobile: true, render: (c) => <span className="text-sm muted clamp-2">{c.description || '—'}</span> },
+          { key: 'order', header: 'Order', align: 'right', render: (c) => c.sortOrder ?? 0 },
+          { key: 'status', header: 'Visibility', render: (c) => <span className={`badge ${c.isActive ? 'badge-success' : ''}`}>{c.isActive ? 'Visible' : 'Hidden'}</span> },
+          {
+            key: 'actions',
+            header: 'Actions',
+            align: 'right',
+            render: (c) => (
+              <div className="cell-actions">
+                <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={() => setEditing(c)} aria-label={`Edit ${c.name}`}>
+                  <Pencil size={16} />
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={() => toggle(c)} disabled={busy === c._id} aria-label={c.isActive ? `Hide ${c.name}` : `Show ${c.name}`}>
+                  {c.isActive ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={() => setDeleting(c)} aria-label={`Delete ${c.name}`} style={{ color: 'var(--color-danger)' }}>
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            ),
+          },
+        ]}
+      />
+      <Modal open={Boolean(editing)} onClose={() => setEditing(null)} title={editing === 'new' ? 'New category' : `Edit ${editing?.name || ''}`} size="lg">
+        {editing && <CategoryForm initial={editing === 'new' ? null : editing} onSubmit={save} onCancel={() => setEditing(null)} />}
+      </Modal>
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title={`Delete ${deleting?.name || 'category'}?`}
+        message="Categories that still contain products can’t be deleted — hide them instead."
+        confirmLabel="Delete"
+        tone="danger"
+        busy={busy === 'delete'}
+        onConfirm={remove}
+        onCancel={() => setDeleting(null)}
+      />
+      {toastNode}
+    </>
   );
 };
 

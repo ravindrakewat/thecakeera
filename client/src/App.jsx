@@ -52,6 +52,7 @@ const AdminReports = lazy(() => import('./pages/admin/AdminReports'));
 const AdminSettings = lazy(() => import('./pages/admin/AdminSettings'));
 const AdminShipments = lazy(() => import('./pages/admin/AdminShipments'));
 const AdminInvoices = lazy(() => import('./pages/admin/AdminInvoices'));
+const AdminPayments = lazy(() => import('./pages/admin/AdminPayments'));
 
 function CustomerLayout({ children }) {
   const location = useLocation();
@@ -100,6 +101,7 @@ function App() {
                     <Route path="orders/:orderNumber" element={<AdminOrderDetail />} />
                     <Route path="shipments" element={<AdminShipments />} />
                     <Route path="invoices" element={<AdminInvoices />} />
+                    <Route path="payments" element={<AdminPayments />} />
                     <Route path="customers" element={<AdminCustomers />} />
                     <Route path="customers/:id" element={<AdminCustomerDetail />} />
                     <Route path="coupons" element={<AdminCoupons />} />

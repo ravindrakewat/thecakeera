@@ -27,6 +27,11 @@ export const productService = {
     return response.data;
   },
 
+  setProductStatus: async (id, isActive) => {
+    const response = await API.patch(`/products/${id}/status`, { isActive });
+    return response.data;
+  },
+
   deleteProduct: async (id) => {
     const response = await API.delete(`/products/${id}`);
     return response.data;

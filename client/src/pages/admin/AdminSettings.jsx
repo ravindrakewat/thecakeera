@@ -1,293 +1,253 @@
 import React, { useEffect, useState } from 'react';
 import adminService from '../../services/adminService';
-import { Save, CheckCircle, Settings, ShieldAlert, Truck, FileText } from 'lucide-react';
+import { PageHeader, Panel, useToast } from '../../components/admin/AdminUI';
+import { INDIAN_STATES } from '../../components/account/AddressForm';
+import { ErrorState, Field, Skeleton } from '../../components/ui';
+import { errorMessage } from '../../utils/format';
+
+/** GST state codes, used to fill in the code when a state is chosen. */
+const GST_STATE_CODES = {
+  'Jammu and Kashmir': '01', 'Himachal Pradesh': '02', Punjab: '03', Chandigarh: '04', Uttarakhand: '05', Haryana: '06', Delhi: '07',
+  Rajasthan: '08', 'Uttar Pradesh': '09', Bihar: '10', Sikkim: '11', 'Arunachal Pradesh': '12', Nagaland: '13', Manipur: '14',
+  Mizoram: '15', Tripura: '16', Meghalaya: '17', Assam: '18', 'West Bengal': '19', Jharkhand: '20', Odisha: '21', Chhattisgarh: '22',
+  'Madhya Pradesh': '23', Gujarat: '24', 'Dadra and Nagar Haveli and Daman and Diu': '26', Maharashtra: '27', Karnataka: '29', Goa: '30',
+  Lakshadweep: '31', Kerala: '32', 'Tamil Nadu': '33', Puducherry: '34', 'Andaman and Nicobar Islands': '35', Telangana: '36',
+  'Andhra Pradesh': '37', Ladakh: '38',
+};
+
+const listToText = (a) => (Array.isArray(a) ? a.join(', ') : '');
+const textToList = (s) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+
+const Switch = ({ label, checked, onChange, hint }) => (
+  <label className="switch">
+    <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    <span>
+      {label}
+      {hint && <span className="field-hint" style={{ display: 'block', fontWeight: 400 }}>{hint}</span>}
+    </span>
+  </label>
+);
 
 const AdminSettings = () => {
-  const [form, setForm] = useState({
-    storeName: 'The Cake Era',
-    supportEmail: 'contact@thecakeera.in',
-    supportPhone: '+91 98765 43210',
-    currency: '₹',
-    freeShippingThreshold: 499,
-    defaultShippingCharge: 50,
-    codAvailable: true,
-    prepaidAvailable: true,
-    estimatedDispatchDays: 1,
-    estimatedDeliveryDays: 2,
-    serviceablePincodes: '',
-    excludedPincodes: '',
-    legalBusinessName: 'The Cake Era Gourmet Bakery',
-    gstin: '',
-    stateCode: '27',
-    stateName: 'Maharashtra',
-    invoicePrefix: 'TCE',
-    invoiceContactEmail: 'contact@thecakeera.in',
-    invoiceContactPhone: '+91 98765 43210',
-    pricesIncludeTax: true,
-    taxRate: 0.00,
-  });
+  const [f, setF] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [toast, toastNode] = useToast();
 
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [successMsg, setSuccessMsg] = useState('');
-
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        setLoading(true);
-        const res = await adminService.getAdminSettings();
-        const d = res.data?.data || res.data;
-        if (d) {
-          setForm({
-            storeName: d.storeName || 'Herbal E-Commerce',
-            supportEmail: d.supportEmail || 'support@herbal.com',
-            supportPhone: d.supportPhone || '+91 98765 43210',
-            currency: d.currency || '₹',
-            freeShippingThreshold: d.freeShippingThreshold !== undefined ? d.freeShippingThreshold : 999,
-            defaultShippingCharge: d.defaultShippingCharge !== undefined ? d.defaultShippingCharge : 50,
-            codAvailable: d.codAvailable !== false,
-            prepaidAvailable: d.prepaidAvailable !== false,
-            estimatedDispatchDays: d.estimatedDispatchDays || 1,
-            estimatedDeliveryDays: d.estimatedDeliveryDays || 4,
-            serviceablePincodes: Array.isArray(d.serviceablePincodes) ? d.serviceablePincodes.join(', ') : '',
-            excludedPincodes: Array.isArray(d.excludedPincodes) ? d.excludedPincodes.join(', ') : '',
-            legalBusinessName: d.legalBusinessName || 'Herbal Essence Private Limited',
-            gstin: d.gstin || '',
-            stateCode: d.stateCode || '27',
-            stateName: d.stateName || 'Maharashtra',
-            invoicePrefix: d.invoicePrefix || 'INV',
-            invoiceContactEmail: d.invoiceContactEmail || 'billing@herbal.com',
-            invoiceContactPhone: d.invoiceContactPhone || '+91 98765 43210',
-            pricesIncludeTax: d.pricesIncludeTax !== false,
-            taxRate: d.taxRate !== undefined ? d.taxRate : 0.00,
-          });
-        }
-      } catch (err) {
-        console.error('Failed to fetch store settings', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchSettings();
-  }, []);
-
-  const handleChange = (e) => {
-    const { name, value, type, checked } = e.target;
-    setForm((prev) => ({
-      ...prev,
-      [name]: type === 'checkbox' ? checked : value,
-    }));
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const load = async () => {
+    setError('');
     try {
-      setSaving(true);
-      setSuccessMsg('');
-
-      const serviceableArray = form.serviceablePincodes
-        ? form.serviceablePincodes.split(',').map((p) => p.trim()).filter(Boolean)
-        : [];
-      const excludedArray = form.excludedPincodes
-        ? form.excludedPincodes.split(',').map((p) => p.trim()).filter(Boolean)
-        : [];
-
-      await adminService.updateAdminSettings({
-        storeName: form.storeName,
-        supportEmail: form.supportEmail,
-        supportPhone: form.supportPhone,
-        currency: form.currency,
-        freeShippingThreshold: Number(form.freeShippingThreshold),
-        defaultShippingCharge: Number(form.defaultShippingCharge),
-        codAvailable: Boolean(form.codAvailable),
-        prepaidAvailable: Boolean(form.prepaidAvailable),
-        estimatedDispatchDays: Number(form.estimatedDispatchDays),
-        estimatedDeliveryDays: Number(form.estimatedDeliveryDays),
-        serviceablePincodes: serviceableArray,
-        excludedPincodes: excludedArray,
-        legalBusinessName: form.legalBusinessName,
-        gstin: form.gstin.trim(),
-        stateCode: form.stateCode.trim(),
-        stateName: form.stateName.trim(),
-        invoicePrefix: form.invoicePrefix.trim(),
-        invoiceContactEmail: form.invoiceContactEmail.trim(),
-        invoiceContactPhone: form.invoiceContactPhone.trim(),
-        pricesIncludeTax: Boolean(form.pricesIncludeTax),
-        taxRate: Number(form.taxRate),
+      const s = (await adminService.getAdminSettings()).data || {};
+      const a = s.businessAddress || {};
+      setF({
+        storeName: s.storeName || '',
+        supportEmail: s.supportEmail || '',
+        supportPhone: s.supportPhone || '',
+        freeShippingThreshold: s.freeShippingThreshold ?? 999,
+        defaultShippingCharge: s.defaultShippingCharge ?? 50,
+        minOrderValue: s.minOrderValue ?? 0,
+        estimatedDispatchDays: s.estimatedDispatchDays ?? 1,
+        estimatedDeliveryDays: s.estimatedDeliveryDays ?? 4,
+        shippingActive: s.shippingActive !== false,
+        serviceablePincodes: listToText(s.serviceablePincodes),
+        excludedPincodes: listToText(s.excludedPincodes),
+        codAvailable: s.codAvailable !== false,
+        prepaidAvailable: s.prepaidAvailable !== false,
+        legalBusinessName: s.legalBusinessName || '',
+        gstin: s.gstin || '',
+        addressLine1: a.addressLine1 || '',
+        addressLine2: a.addressLine2 || '',
+        city: a.city || '',
+        state: s.stateName || a.state || '',
+        pincode: a.pincode || '',
+        stateCode: s.stateCode || a.stateCode || '',
+        invoicePrefix: s.invoicePrefix || 'INV',
+        invoiceContactEmail: s.invoiceContactEmail || '',
+        invoiceContactPhone: s.invoiceContactPhone || '',
+        pricesIncludeTax: s.pricesIncludeTax !== false,
       });
-
-      setSuccessMsg('Store, shipping, and GST configuration saved successfully!');
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to update store settings');
-    } finally {
-      setSaving(false);
+      setError(errorMessage(err, 'Could not load settings.'));
     }
   };
 
-  if (loading) {
-    return <div style={{ padding: '2rem', color: '#5c6e63' }}>Loading store configuration...</div>;
-  }
+  useEffect(() => {
+    load();
+  }, []);
+
+  if (error) return <ErrorState message={error} onRetry={load} />;
+  if (!f) return <Skeleton height={400} radius="var(--radius-md)" />;
+
+  const set = (k) => (e) => {
+    const v = e && e.target ? e.target.value : e;
+    setF((p) => ({ ...p, [k]: v, ...(k === 'state' && GST_STATE_CODES[v] ? { stateCode: GST_STATE_CODES[v] } : {}) }));
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (f.gstin && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(f.gstin.trim().toUpperCase())) {
+      toast('That GSTIN doesn’t look valid (15 characters, e.g. 27ABCDE1234F1Z5).', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await adminService.updateAdminSettings({
+        storeName: f.storeName.trim(),
+        supportEmail: f.supportEmail.trim(),
+        supportPhone: f.supportPhone.trim(),
+        freeShippingThreshold: Number(f.freeShippingThreshold) || 0,
+        defaultShippingCharge: Number(f.defaultShippingCharge) || 0,
+        minOrderValue: Number(f.minOrderValue) || 0,
+        estimatedDispatchDays: Number(f.estimatedDispatchDays) || 0,
+        estimatedDeliveryDays: Number(f.estimatedDeliveryDays) || 0,
+        shippingActive: f.shippingActive,
+        serviceablePincodes: textToList(f.serviceablePincodes),
+        excludedPincodes: textToList(f.excludedPincodes),
+        codAvailable: f.codAvailable,
+        prepaidAvailable: f.prepaidAvailable,
+        legalBusinessName: f.legalBusinessName.trim(),
+        gstin: f.gstin.trim().toUpperCase(),
+        businessAddress: {
+          addressLine1: f.addressLine1.trim(),
+          addressLine2: f.addressLine2.trim(),
+          city: f.city.trim(),
+          state: f.state,
+          stateCode: f.stateCode,
+          pincode: f.pincode.trim(),
+          country: 'India',
+        },
+        stateName: f.state,
+        stateCode: f.stateCode,
+        invoicePrefix: f.invoicePrefix.trim().toUpperCase() || 'INV',
+        invoiceContactEmail: f.invoiceContactEmail.trim(),
+        invoiceContactPhone: f.invoiceContactPhone.trim(),
+        pricesIncludeTax: f.pricesIncludeTax,
+      });
+      toast('Settings saved');
+      await load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
-    <div style={{ maxWidth: '850px', paddingBottom: '3rem' }}>
-      <div style={{ marginBottom: '1.5rem' }}>
-        <h1 style={{ fontSize: '1.8rem', color: '#1b4332', margin: 0 }}>Store Configuration & Settings</h1>
-        <p style={{ color: '#5c6e63', margin: '0.25rem 0 0', fontSize: '0.9rem' }}>
-          Configure business thresholds, shipping rules, serviceability zones, and GST invoicing
-        </p>
-      </div>
-
-      {successMsg && (
-        <div style={{ backgroundColor: '#d8f3dc', color: '#1b4332', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.5rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <CheckCircle size={18} /> <span>{successMsg}</span>
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} style={{ backgroundColor: '#fff', borderRadius: '16px', padding: '1.75rem', border: '1px solid #e2e8e4', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-        {/* Section 1: Store Identity */}
+    <form onSubmit={save} noValidate>
+      <PageHeader title="Store settings" description="Changes apply to the storefront, checkout and new invoices immediately." />
+      <div className="admin-grid-2">
         <div>
-          <h3 style={{ margin: '0 0 1rem', color: '#1b4332', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Settings size={20} color="#52b788" /> Store Identity & Support
-          </h3>
+          <Panel title="Store & contact">
+            <div className="form-grid">
+              <Field label="Store name" className="span-2">
+                <input className="input" value={f.storeName} onChange={set('storeName')} />
+              </Field>
+              <Field label="Support email" hint="Shown in the footer and used for password-reset help">
+                <input className="input" type="email" value={f.supportEmail} onChange={set('supportEmail')} />
+              </Field>
+              <Field label="Support phone">
+                <input className="input" type="tel" value={f.supportPhone} onChange={set('supportPhone')} />
+              </Field>
+            </div>
+          </Panel>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Store Display Name</label>
-              <input type="text" name="storeName" value={form.storeName} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
+          <Panel title="Delivery">
+            <div className="stack">
+              <Switch label="Accept orders for delivery" checked={f.shippingActive} onChange={set('shippingActive')} hint="Turn off to pause all new orders" />
+              <div className="form-grid">
+                <Field label="Free delivery above (₹)" hint="Shown across the store">
+                  <input className="input" type="number" min="0" value={f.freeShippingThreshold} onChange={set('freeShippingThreshold')} />
+                </Field>
+                <Field label="Delivery charge (₹)">
+                  <input className="input" type="number" min="0" value={f.defaultShippingCharge} onChange={set('defaultShippingCharge')} />
+                </Field>
+                <Field label="Dispatch within (days)">
+                  <input className="input" type="number" min="0" value={f.estimatedDispatchDays} onChange={set('estimatedDispatchDays')} />
+                </Field>
+                <Field label="Delivery takes (days)">
+                  <input className="input" type="number" min="0" value={f.estimatedDeliveryDays} onChange={set('estimatedDeliveryDays')} />
+                </Field>
+                <Field label="Minimum order (₹)" hint="0 for none">
+                  <input className="input" type="number" min="0" value={f.minOrderValue} onChange={set('minOrderValue')} />
+                </Field>
+                <Field label="Deliver only to these pincodes" hint="Leave empty to deliver anywhere in India" className="span-2">
+                  <textarea className="textarea" value={f.serviceablePincodes} onChange={set('serviceablePincodes')} placeholder="400001, 400002" />
+                </Field>
+                <Field label="Never deliver to these pincodes" className="span-2">
+                  <textarea className="textarea" value={f.excludedPincodes} onChange={set('excludedPincodes')} />
+                </Field>
+              </div>
             </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Currency Symbol</label>
-              <input type="text" name="currency" value={form.currency} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Customer Support Email</label>
-              <input type="email" name="supportEmail" value={form.supportEmail} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Customer Support Phone</label>
-              <input type="text" name="supportPhone" value={form.supportPhone} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-            </div>
-          </div>
+          </Panel>
         </div>
 
-        {/* Section 2: Shipping & Delivery Configuration */}
-        <div style={{ borderTop: '1px solid #e2e8e4', paddingTop: '1.25rem' }}>
-          <h3 style={{ margin: '0 0 1rem', color: '#1b4332', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Truck size={20} color="#52b788" /> Shipping & Fulfillment Engine
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Free Shipping Threshold (₹)</label>
-              <input type="number" min="0" name="freeShippingThreshold" value={form.freeShippingThreshold} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
+        <div>
+          <Panel title="Payments">
+            <div className="stack">
+              <Switch label="Online payments (Razorpay)" checked={f.prepaidAvailable} onChange={set('prepaidAvailable')} />
+              <Switch label="Cash on delivery" checked={f.codAvailable} onChange={set('codAvailable')} />
             </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Default Standard Shipping Charge (₹)</label>
-              <input type="number" min="0" name="defaultShippingCharge" value={form.defaultShippingCharge} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
+          </Panel>
+
+          <Panel title="Invoices & GST">
+            <p className="text-sm muted" style={{ marginBottom: 'var(--space-4)' }}>
+              Printed on every tax invoice. Existing invoices keep the details they were issued with.
+            </p>
+            <div className="form-grid">
+              <Field label="Legal business name" className="span-2">
+                <input className="input" value={f.legalBusinessName} onChange={set('legalBusinessName')} />
+              </Field>
+              <Field label="GSTIN" className="span-2" hint="Leave empty if not GST-registered">
+                <input className="input" value={f.gstin} onChange={set('gstin')} maxLength={15} style={{ textTransform: 'uppercase' }} />
+              </Field>
+              <Field label="Address line 1" className="span-2">
+                <input className="input" value={f.addressLine1} onChange={set('addressLine1')} />
+              </Field>
+              <Field label="Address line 2" className="span-2">
+                <input className="input" value={f.addressLine2} onChange={set('addressLine2')} />
+              </Field>
+              <Field label="City">
+                <input className="input" value={f.city} onChange={set('city')} />
+              </Field>
+              <Field label="Pincode">
+                <input className="input" inputMode="numeric" maxLength={6} value={f.pincode} onChange={set('pincode')} />
+              </Field>
+              <Field label="State" hint={f.stateCode ? `GST state code ${f.stateCode}` : undefined} className="span-2">
+                <select className="select" value={f.state} onChange={set('state')}>
+                  <option value="">Choose a state</option>
+                  {INDIAN_STATES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Invoice number prefix">
+                <input className="input" value={f.invoicePrefix} onChange={set('invoicePrefix')} maxLength={8} />
+              </Field>
+              <div className="field" style={{ alignSelf: 'end' }}>
+                <Switch label="Prices include GST" checked={f.pricesIncludeTax} onChange={set('pricesIncludeTax')} />
+              </div>
+              <Field label="Invoice email">
+                <input className="input" type="email" value={f.invoiceContactEmail} onChange={set('invoiceContactEmail')} />
+              </Field>
+              <Field label="Invoice phone">
+                <input className="input" type="tel" value={f.invoiceContactPhone} onChange={set('invoiceContactPhone')} />
+              </Field>
             </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Estimated Dispatch Window (Days)</label>
-              <input type="number" min="0" name="estimatedDispatchDays" value={form.estimatedDispatchDays} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Estimated Delivery Window (Days)</label>
-              <input type="number" min="0" name="estimatedDeliveryDays" value={form.estimatedDeliveryDays} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: '2rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem', color: '#1b4332', cursor: 'pointer' }}>
-              <input type="checkbox" name="codAvailable" checked={form.codAvailable} onChange={handleChange} />
-              <span>Enable Cash on Delivery (COD)</span>
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem', color: '#1b4332', cursor: 'pointer' }}>
-              <input type="checkbox" name="prepaidAvailable" checked={form.prepaidAvailable} onChange={handleChange} />
-              <span>Enable Online Prepaid Checkout</span>
-            </label>
-          </div>
-
-          <div style={{ marginBottom: '1rem' }}>
-            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Serviceable Pincodes (Optional whitelist, comma-separated e.g. 400*, 110001)</label>
-            <input type="text" name="serviceablePincodes" value={form.serviceablePincodes} onChange={handleChange} placeholder="Leave blank to serve all valid 6-digit Indian pincodes" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce', fontSize: '0.85rem' }} />
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Excluded / Blocked Pincodes (Optional blacklist, comma-separated)</label>
-            <input type="text" name="excludedPincodes" value={form.excludedPincodes} onChange={handleChange} placeholder="e.g. 790001, 792*" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce', fontSize: '0.85rem' }} />
-          </div>
+          </Panel>
         </div>
-
-        {/* Section 3: GST & Tax Invoicing */}
-        <div style={{ borderTop: '1px solid #e2e8e4', paddingTop: '1.25rem' }}>
-          <h3 style={{ margin: '0 0 1rem', color: '#1b4332', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <FileText size={20} color="#52b788" /> GST & Tax Invoice Settings
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Legal Registered Business Name</label>
-              <input type="text" name="legalBusinessName" value={form.legalBusinessName} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>GSTIN (Leave blank if unregistered / composite)</label>
-              <input type="text" name="gstin" value={form.gstin} onChange={handleChange} placeholder="e.g. 27AAAAA0000A1Z5" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce', textTransform: 'uppercase' }} />
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Seller State Code</label>
-              <input type="text" name="stateCode" value={form.stateCode} onChange={handleChange} placeholder="e.g. 27" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Seller State Name</label>
-              <input type="text" name="stateName" value={form.stateName} onChange={handleChange} placeholder="e.g. Maharashtra" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Invoice Number Prefix</label>
-              <input type="text" name="invoicePrefix" value={form.invoicePrefix} onChange={handleChange} placeholder="e.g. INV" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce', textTransform: 'uppercase' }} />
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Billing / Invoice Contact Email</label>
-              <input type="email" name="invoiceContactEmail" value={form.invoiceContactEmail} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Billing Contact Phone</label>
-              <input type="text" name="invoiceContactPhone" value={form.invoiceContactPhone} onChange={handleChange} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <input type="checkbox" id="taxInc" name="pricesIncludeTax" checked={form.pricesIncludeTax} onChange={handleChange} />
-            <label htmlFor="taxInc" style={{ fontSize: '0.9rem', color: '#1b4332', cursor: 'pointer' }}>
-              Prices on storefront are GST tax-inclusive (Standard retail pricing model)
-            </label>
-          </div>
-        </div>
-
-        <div style={{ backgroundColor: '#fff3cd', color: '#856404', padding: '0.85rem', borderRadius: '10px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <ShieldAlert size={18} />
-          <span>Manual shipping mode is active. Courier credentials & gateway secrets remain protected on the server environment.</span>
-        </div>
-
-        <button
-          type="submit"
-          disabled={saving}
-          style={{ backgroundColor: '#1b4332', color: '#fff', padding: '0.85rem 1.5rem', borderRadius: '10px', border: 'none', fontSize: '1rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', marginTop: '0.5rem' }}
-        >
-          <Save size={18} /> {saving ? 'Saving Configurations...' : 'Save All Configurations'}
+      </div>
+      <div className="admin-form-actions">
+        <button type="button" className="btn" onClick={load} disabled={busy}>
+          Discard changes
         </button>
-      </form>
-    </div>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy && <span className="spinner" aria-hidden="true" />} Save settings
+        </button>
+      </div>
+      {toastNode}
+    </form>
   );
 };
 

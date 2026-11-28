@@ -183,3 +183,47 @@ describe('Admin coupons and banners', () => {
     assert.equal(res.status, 400);
   });
 });
+
+describe('Invoices', () => {
+  test('an invoice can be generated before store settings are filled in, with no fictional seller details', async () => {
+    const { StoreSettings } = require('../src/models');
+    await StoreSettings.deleteMany({});
+    const { token, order } = await placeCod();
+    const res = await h.api('GET', `/api/orders/${order.orderNumber}/invoice/data`, { token });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const seller = JSON.stringify(res.body.data.sellerSnapshot || res.body.data.seller || res.body.data);
+    assert.ok(!/Herbal/i.test(seller), 'no herbal-era placeholder seller');
+  });
+
+  test('a customer cannot fetch another customer’s invoice (404, not 403)', async () => {
+    const { order } = await placeCod();
+    const other = await h.createUser();
+    const res = await h.api('GET', `/api/orders/${order.orderNumber}/invoice/data`, { token: other.token });
+    assert.equal(res.status, 404);
+  });
+});
+
+describe('Public store settings', () => {
+  test('exposes shipping thresholds and the email-reset flag, nothing sensitive', async () => {
+    const res = await h.api('GET', '/api/settings/public');
+    assert.equal(res.status, 200);
+    assert.equal(typeof res.body.data.freeShippingThreshold, 'number');
+    assert.equal(res.body.data.passwordResetByEmail, false);
+    assert.equal(res.body.data.gstin, undefined);
+  });
+});
+
+describe('Product management', () => {
+  test('admin can create a product with HSN code and GST rate', async () => {
+    const { Category } = require('../src/models');
+    const cat = (await Category.findOne()) || (await Category.create({ name: 'Cakes X', slug: 'cakes-x' }));
+    const res = await h.api('POST', '/api/products', {
+      token: admin.token,
+      body: { name: 'GST Cake', sku: 'GST-CAKE-1', category: String(cat._id), description: 'd', mrp: 500, sellingPrice: 450, stockQuantity: 3, hsnCode: '1905', gstRate: 5, taxInclusive: true },
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.body.data.gstRate, 5);
+    const bad = await h.api('POST', '/api/products', { token: admin.token, body: { name: 'Bad', sku: 'BAD-1', category: String(cat._id), description: 'd', mrp: 5, sellingPrice: 4, gstRate: 40 } });
+    assert.equal(bad.status, 400);
+  });
+});

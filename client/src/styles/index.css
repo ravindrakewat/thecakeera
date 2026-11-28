@@ -4,6 +4,7 @@
  * Display type: Cormorant Garamond. Body: Plus Jakarta Sans.
  */
 @import './legacy.css';
+@import './admin.css';
 
 :root {
   /* Brand */
@@ -190,7 +191,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .nowrap { white-space: nowrap; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.desktop-only { display: initial; }
+/* .desktop-only sets no display of its own, so it never overrides a component's flex/grid. */
 .mobile-only { display: none; }
 @media (max-width: 768px) {
   .desktop-only { display: none !important; }
@@ -259,7 +260,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .link:hover { color: var(--emerald-900); }
 
 /* ─── Forms ────────────────────────────────────────────── */
-.field { display: grid; gap: 6px; }
+.field { display: grid; gap: 6px; align-content: start; }
 .field-label { font-size: var(--text-sm); font-weight: 600; color: var(--ink-700); }
 .field-label .req { color: var(--color-danger); margin-left: 2px; }
 .field-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
@@ -787,3 +788,4 @@ h1, h2, h3, h4, h5, h6, .price-current { font-variant-numeric: lining-nums; font
 .notif-title { font-weight: 600; }
 .notif.is-unread .notif-title { font-weight: 700; color: var(--emerald-900); }
 .notif-actions { display: flex; gap: 2px; }
+.input::placeholder { text-transform: none; }

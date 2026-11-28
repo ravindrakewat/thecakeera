@@ -1,238 +1,233 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Plus, Pencil, Trash2, Eye, EyeOff, ImagePlus } from 'lucide-react';
 import adminService from '../../services/adminService';
-import AdminTable from '../../components/admin/AdminTable';
-import AdminStatusBadge from '../../components/admin/AdminStatusBadge';
-import { Plus, Edit, Trash2, X, Save, Upload } from 'lucide-react';
+import { PageHeader, useToast } from '../../components/admin/AdminUI';
+import { compressImage } from '../../components/admin/ProductForm';
+import { ConfirmDialog, EmptyState, ErrorState, Field, Modal, Skeleton } from '../../components/ui';
+import { errorMessage } from '../../utils/format';
 
-const AdminBanners = () => {
-  const [banners, setBanners] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
-  const [editingBanner, setEditingBanner] = useState(null);
-
-  const [form, setForm] = useState({
-    title: '',
-    subtitle: '',
-    imageUrl: '',
-    linkUrl: '/shop',
-    position: 0,
-    isActive: true,
+const BannerForm = ({ initial, onSubmit, onCancel }) => {
+  const [f, setF] = useState({
+    title: initial?.title || '',
+    subtitle: initial?.subtitle || '',
+    imageUrl: initial?.imageUrl || '',
+    linkUrl: initial?.linkUrl || '/shop',
+    position: initial?.position ?? 0,
+    isActive: initial?.isActive !== false,
   });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
 
-  const fetchBanners = async () => {
-    try {
-      setLoading(true);
-      const res = await adminService.getAdminBanners();
-      setBanners(res.data || []);
-    } catch (err) {
-      console.error('Failed to fetch banners', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchBanners();
-  }, []);
-
-  const handleOpenCreate = () => {
-    setEditingBanner(null);
-    setForm({ title: '', subtitle: '', imageUrl: '', linkUrl: '/shop', position: 0, isActive: true });
-    setShowModal(true);
-  };
-
-  const handleOpenEdit = (b) => {
-    setEditingBanner(b);
-    setForm({
-      title: b.title || '',
-      subtitle: b.subtitle || '',
-      imageUrl: b.imageUrl || '',
-      linkUrl: b.linkUrl || '/shop',
-      position: b.position || 0,
-      isActive: b.isActive !== undefined ? b.isActive : true,
-    });
-    setShowModal(true);
-  };
-
-  const compressImageFile = (file, maxWidth = 1920, quality = 0.85) => {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const img = document.createElement('img');
-        img.onload = () => {
-          let width = img.width;
-          let height = img.height;
-          if (width > maxWidth || height > maxWidth) {
-            if (width > height) {
-              height = Math.round((height * maxWidth) / width);
-              width = maxWidth;
-            } else {
-              width = Math.round((width * maxWidth) / height);
-              height = maxWidth;
-            }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL('image/jpeg', quality));
-        };
-        img.onerror = () => resolve(event.target.result);
-        img.src = event.target.result;
-      };
-      reader.onerror = () => resolve('');
-      reader.readAsDataURL(file);
-    });
-  };
-
-  const handleBannerFileUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const compressed = await compressImageFile(file);
-    if (compressed) {
-      setForm((prev) => ({ ...prev, imageUrl: compressed }));
-    }
-  };
-
-  const handleSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    if (!f.title.trim()) return setError('Enter a headline.');
+    if (!f.imageUrl) return setError('Add an image.');
+    setBusy(true);
+    setError('');
     try {
-      if (editingBanner) {
-        await adminService.updateAdminBanner(editingBanner._id, form);
-      } else {
-        await adminService.createAdminBanner(form);
-      }
-      setShowModal(false);
-      fetchBanners();
+      await onSubmit({ ...f, title: f.title.trim(), subtitle: f.subtitle.trim(), linkUrl: f.linkUrl.trim() || '/shop', position: Number(f.position) || 0 });
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to save banner');
+      setError(err.message);
+      setBusy(false);
     }
   };
-
-  const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this promotional banner?')) return;
-    try {
-      await adminService.deleteAdminBanner(id);
-      fetchBanners();
-    } catch (err) {
-      alert(err.response?.data?.message || 'Failed to delete banner');
-    }
-  };
-
-  const columns = [
-    {
-      header: 'Banner',
-      render: (row) => (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <img src={row.imageUrl} alt={row.title} style={{ width: '80px', height: '40px', objectFit: 'cover', borderRadius: '6px', border: '1px solid #e2e8e4' }} />
-          <div>
-            <strong style={{ color: '#1b4332', fontSize: '0.9rem', display: 'block' }}>{row.title}</strong>
-            <span style={{ fontSize: '0.75rem', color: '#8e9e94' }}>{row.subtitle}</span>
-          </div>
-        </div>
-      ),
-    },
-    { header: 'Target Link', accessor: 'linkUrl' },
-    { header: 'Order Position', accessor: 'position' },
-    {
-      header: 'Status',
-      render: (row) => <AdminStatusBadge status={row.isActive} />,
-    },
-    {
-      header: 'Actions',
-      render: (row) => (
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button onClick={() => handleOpenEdit(row)} style={{ padding: '0.35rem', borderRadius: '6px', border: '1px solid #1b4332', color: '#1b4332', background: 'none', cursor: 'pointer' }}>
-            <Edit size={16} />
-          </button>
-          <button onClick={() => handleDelete(row._id)} style={{ padding: '0.35rem', borderRadius: '6px', border: '1px solid #e63946', color: '#e63946', background: 'none', cursor: 'pointer' }}>
-            <Trash2 size={16} />
-          </button>
-        </div>
-      ),
-    },
-  ];
 
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+    <form onSubmit={submit} className="stack" noValidate>
+      <div className="banner-preview">
+        {f.imageUrl ? <img src={f.imageUrl} alt="" /> : <span className="muted text-sm">Image preview</span>}
         <div>
-          <h1 style={{ fontSize: '1.8rem', color: '#1b4332', margin: 0 }}>Banner & Hero Management</h1>
-          <p style={{ color: '#5c6e63', margin: '0.25rem 0 0', fontSize: '0.9rem' }}>Control homepage hero sliders & promotional banners</p>
+          <strong>{f.title || 'Your headline'}</strong>
+          {f.subtitle && <span>{f.subtitle}</span>}
         </div>
-        <button onClick={handleOpenCreate} style={{ backgroundColor: '#1b4332', color: '#fff', padding: '0.65rem 1.25rem', borderRadius: '10px', border: 'none', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Plus size={18} /> Add Banner
+      </div>
+      <div className="row" style={{ flexWrap: 'wrap' }}>
+        <label className="btn btn-sm">
+          <ImagePlus size={15} /> Upload image
+          <input
+            type="file"
+            accept="image/*"
+            className="sr-only"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try {
+                const img = await compressImage(file, 2000, 0.85);
+                setF((p) => ({ ...p, imageUrl: img }));
+              } catch (err) {
+                setError(err.message);
+              }
+            }}
+          />
+        </label>
+        <span className="text-xs muted">Wide images (about 2000 × 900) work best.</span>
+      </div>
+      <div className="form-grid">
+        <Field label="…or image link" className="span-2">
+          <input className="input" type="url" value={f.imageUrl.startsWith('data:') ? '' : f.imageUrl} onChange={set('imageUrl')} placeholder="https://" />
+        </Field>
+        <Field label="Headline" required className="span-2">
+          <input className="input" value={f.title} onChange={set('title')} maxLength={150} />
+        </Field>
+        <Field label="Subtitle" className="span-2">
+          <input className="input" value={f.subtitle} onChange={set('subtitle')} maxLength={300} />
+        </Field>
+        <Field label="Button link" hint="A page on your site like /shop, or a full https:// link">
+          <input className="input" value={f.linkUrl} onChange={set('linkUrl')} />
+        </Field>
+        <Field label="Order" hint="Lower shows first">
+          <input className="input" type="number" value={f.position} onChange={set('position')} />
+        </Field>
+      </div>
+      <label className="switch">
+        <input type="checkbox" role="switch" checked={f.isActive} onChange={set('isActive')} /> Show on home page
+      </label>
+      {error && (
+        <p className="alert alert-danger" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy && <span className="spinner" aria-hidden="true" />} Save banner
         </button>
       </div>
+    </form>
+  );
+};
 
-      <AdminTable columns={columns} data={banners} loading={loading} emptyMessage="No promotional banners configured." />
+const AdminBanners = () => {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [toast, toastNode] = useToast();
 
-      {/* Modal */}
-      {showModal && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)' }}>
-          <div style={{ backgroundColor: '#fff', borderRadius: '16px', padding: '1.75rem', width: '90%', maxWidth: '480px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ margin: 0, color: '#1b4332' }}>{editingBanner ? 'Edit Banner' : 'Create New Banner'}</h3>
-              <button onClick={() => setShowModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={20} /></button>
-            </div>
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const res = await adminService.getAdminBanners();
+      setRows(res.data || []);
+    } catch (err) {
+      setError(errorMessage(err, 'Could not load banners.'));
+      setRows([]);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
 
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Banner Title *</label>
-                <input type="text" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="e.g. 100% Organic Ayurvedic Teas" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Subtitle</label>
-                <input type="text" value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })} placeholder="e.g. Up to 25% off on inaugural offer" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Banner Image *</label>
-                <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  {form.imageUrl && (
-                    <img
-                      src={form.imageUrl}
-                      alt="Preview"
-                      style={{ width: '60px', height: '40px', objectFit: 'cover', borderRadius: '6px', border: '1px solid #c8d6ce' }}
-                      onError={(e) => { e.currentTarget.src = '/images/hero-banner.jpg'; }}
-                    />
-                  )}
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.85rem', backgroundColor: '#eef5f1', color: '#1b4332', borderRadius: '8px', border: '1px solid #c8d6ce', fontSize: '0.82rem', fontWeight: 600, cursor: 'pointer' }}>
-                    <Upload size={14} /> Upload Banner File
-                    <input
-                      type="file"
-                      accept="image/*"
-                      style={{ display: 'none' }}
-                      onChange={handleBannerFileUpload}
-                    />
-                  </label>
-                </div>
-                <input type="text" required value={form.imageUrl} onChange={(e) => setForm({ ...form, imageUrl: e.target.value })} placeholder="Image URL (e.g. /images/hero-slide-1.jpg or https://...)" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Target Link</label>
-                  <input type="text" value={form.linkUrl} onChange={(e) => setForm({ ...form, linkUrl: e.target.value })} placeholder="/shop" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Sort Position</label>
-                  <input type="number" min="0" value={form.position} onChange={(e) => setForm({ ...form, position: Number(e.target.value) })} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-                </div>
-              </div>
+  const save = async (data) => {
+    try {
+      if (editing === 'new') await adminService.createAdminBanner(data);
+      else await adminService.updateAdminBanner(editing._id, data);
+      toast('Banner saved');
+      setEditing(null);
+      await load();
+    } catch (err) {
+      throw new Error(errorMessage(err));
+    }
+  };
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, color: '#1b4332', cursor: 'pointer' }}>
-                <input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} style={{ accentColor: '#1b4332' }} />
-                Active Banner
-              </label>
+  const toggle = async (b) => {
+    setBusy(b._id);
+    try {
+      await adminService.updateAdminBanner(b._id, { isActive: !b.isActive });
+      await load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy('');
+    }
+  };
 
-              <button type="submit" style={{ backgroundColor: '#1b4332', color: '#fff', padding: '0.75rem', borderRadius: '8px', border: 'none', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <Save size={18} /> Save Banner
-              </button>
-            </form>
-          </div>
+  const remove = async () => {
+    setBusy('delete');
+    try {
+      await adminService.deleteAdminBanner(deleting._id);
+      toast('Banner deleted');
+      setDeleting(null);
+      await load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Home page banners"
+        description="Slides in the hero carousel. With no active banners, the built-in slides are shown."
+        actions={
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditing('new')}>
+            <Plus size={16} /> New banner
+          </button>
+        }
+      />
+      {error ? (
+        <ErrorState message={error} onRetry={load} />
+      ) : rows === null ? (
+        <div className="banner-grid">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} height={240} radius="var(--radius-md)" />
+          ))}
         </div>
+      ) : rows.length === 0 ? (
+        <div className="card">
+          <EmptyState icon={ImagePlus} title="No banners yet" message="Add a banner to feature a collection or offer on the home page." />
+        </div>
+      ) : (
+        <ul className="banner-grid list-plain">
+          {rows.map((b) => (
+            <li key={b._id} className={`card banner-card ${b.isActive ? '' : 'is-hidden'}`}>
+              <img src={b.imageUrl} alt="" loading="lazy" />
+              <div className="card-body stack" style={{ '--stack': 'var(--space-2)' }}>
+                <div className="row-between">
+                  <strong>{b.title}</strong>
+                  <span className={`badge ${b.isActive ? 'badge-success' : ''}`}>{b.isActive ? 'Live' : 'Hidden'}</span>
+                </div>
+                {b.subtitle && <p className="text-sm muted clamp-2">{b.subtitle}</p>}
+                <p className="text-xs muted">
+                  Links to {b.linkUrl} · order {b.position}
+                </p>
+                <div className="row" style={{ gap: 4 }}>
+                  <button type="button" className="btn btn-sm" onClick={() => setEditing(b)}>
+                    <Pencil size={14} /> Edit
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggle(b)} disabled={busy === b._id}>
+                    {b.isActive ? <EyeOff size={14} /> : <Eye size={14} />} {b.isActive ? 'Hide' : 'Show'}
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={() => setDeleting(b)} aria-label={`Delete banner ${b.title}`} style={{ color: 'var(--color-danger)', marginLeft: 'auto' }}>
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
-    </div>
+      <Modal open={Boolean(editing)} onClose={() => setEditing(null)} title={editing === 'new' ? 'New banner' : 'Edit banner'} size="lg">
+        {editing && <BannerForm initial={editing === 'new' ? null : editing} onSubmit={save} onCancel={() => setEditing(null)} />}
+      </Modal>
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title="Delete this banner?"
+        message={deleting?.title}
+        confirmLabel="Delete"
+        tone="danger"
+        busy={busy === 'delete'}
+        onConfirm={remove}
+        onCancel={() => setDeleting(null)}
+      />
+      {toastNode}
+    </>
   );
 };
 

@@ -24,7 +24,7 @@ const invoiceItemSchema = new mongoose.Schema(
 const sellerSnapshotSchema = new mongoose.Schema(
   {
     legalBusinessName: { type: String, required: true, trim: true },
-    businessAddress: { type: String, required: true, trim: true },
+    businessAddress: { type: String, trim: true, default: '' },
     gstin: { type: String, trim: true, default: '' },
     stateCode: { type: String, trim: true, default: '27' },
     stateName: { type: String, trim: true, default: 'Maharashtra' },

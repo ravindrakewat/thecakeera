@@ -1,210 +1,238 @@
-﻿import React, { useEffect, useState } from 'react';
+﻿import React, { useCallback, useEffect, useState } from 'react';
+import { Plus, Pencil, Trash2 } from 'lucide-react';
 import adminService from '../../services/adminService';
-import AdminTable from '../../components/admin/AdminTable';
-import AdminStatusBadge from '../../components/admin/AdminStatusBadge';
-import { Plus, Edit, Trash2, X, Save, Ticket } from 'lucide-react';
+import { PageHeader, DataTable, useToast } from '../../components/admin/AdminUI';
+import { ConfirmDialog, Field, Modal } from '../../components/ui';
+import { errorMessage, formatDate, formatINR } from '../../utils/format';
 
-const AdminCoupons = () => {
-  const [coupons, setCoupons] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
-  const [editingCoupon, setEditingCoupon] = useState(null);
+const toDateInput = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 
-  const [form, setForm] = useState({
-    code: '',
-    discountType: 'percentage',
-    discountAmount: 10,
-    minPurchaseAmount: 499,
-    maxDiscountAmount: 200,
-    expiryDate: '',
-    usageLimit: 100,
-    isActive: true,
+const CouponForm = ({ initial, onSubmit, onCancel }) => {
+  const [f, setF] = useState({
+    code: initial?.code || '',
+    discountType: initial?.discountType || 'percentage',
+    discountAmount: initial?.discountAmount ?? '',
+    maxDiscountAmount: initial?.maxDiscountAmount || '',
+    minPurchaseAmount: initial?.minPurchaseAmount || '',
+    usageLimit: initial?.usageLimit ?? 100,
+    userUsageLimit: initial?.userUsageLimit || '',
+    expiryDate: toDateInput(initial?.expiryDate) || toDateInput(Date.now() + 30 * 86400000),
+    isActive: initial?.isActive !== false,
   });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
+  const pct = f.discountType === 'percentage';
 
-  const fetchCoupons = async () => {
-    try {
-      setLoading(true);
-      const res = await adminService.getAdminCoupons();
-      setCoupons(res.data || []);
-    } catch (err) {
-      console.error('Failed to fetch coupons', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchCoupons();
-  }, []);
-
-  const handleOpenCreate = () => {
-    setEditingCoupon(null);
-    const nextMonth = new Date();
-    nextMonth.setMonth(nextMonth.getMonth() + 1);
-    setForm({
-      code: '',
-      discountType: 'percentage',
-      discountAmount: 10,
-      minPurchaseAmount: 499,
-      maxDiscountAmount: 200,
-      expiryDate: nextMonth.toISOString().slice(0, 10),
-      usageLimit: 100,
-      isActive: true,
-    });
-    setShowModal(true);
-  };
-
-  const handleOpenEdit = (cp) => {
-    setEditingCoupon(cp);
-    setForm({
-      code: cp.code || '',
-      discountType: cp.discountType || 'percentage',
-      discountAmount: cp.discountAmount || 0,
-      minPurchaseAmount: cp.minPurchaseAmount || 0,
-      maxDiscountAmount: cp.maxDiscountAmount || 0,
-      expiryDate: cp.expiryDate ? new Date(cp.expiryDate).toISOString().slice(0, 10) : '',
-      usageLimit: cp.usageLimit || 100,
-      isActive: cp.isActive !== undefined ? cp.isActive : true,
-    });
-    setShowModal(true);
-  };
-
-  const handleSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    setBusy(true);
+    setError('');
     try {
-      if (editingCoupon) {
-        await adminService.updateAdminCoupon(editingCoupon._id, form);
-      } else {
-        await adminService.createAdminCoupon(form);
-      }
-      setShowModal(false);
-      fetchCoupons();
+      await onSubmit({
+        code: f.code.trim().toUpperCase(),
+        discountType: f.discountType,
+        discountAmount: Number(f.discountAmount),
+        maxDiscountAmount: pct ? Number(f.maxDiscountAmount) || 0 : 0,
+        minPurchaseAmount: Number(f.minPurchaseAmount) || 0,
+        usageLimit: Number(f.usageLimit) || 0,
+        userUsageLimit: Number(f.userUsageLimit) || 0,
+        expiryDate: new Date(`${f.expiryDate}T23:59:59`).toISOString(),
+        isActive: f.isActive,
+      });
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to save coupon');
+      setError(err.message);
+      setBusy(false);
     }
   };
-
-  const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this promotional coupon?')) return;
-    try {
-      await adminService.deleteAdminCoupon(id);
-      fetchCoupons();
-    } catch (err) {
-      alert(err.response?.data?.message || 'Failed to delete coupon');
-    }
-  };
-
-  const columns = [
-    {
-      header: 'Coupon Code',
-      render: (row) => (
-        <span style={{ fontWeight: 800, color: '#1b4332', fontSize: '0.95rem', letterSpacing: '0.5px' }}>
-          {row.code}
-        </span>
-      ),
-    },
-    {
-      header: 'Discount',
-      render: (row) => row.discountType === 'percentage' ? `${row.discountAmount}% OFF` : `₹${row.discountAmount} OFF`,
-    },
-    {
-      header: 'Min Purchase',
-      render: (row) => `₹${row.minPurchaseAmount || 0}`,
-    },
-    {
-      header: 'Usage Count',
-      render: (row) => `${row.usedCount || 0} / ${row.usageLimit || 'Unlimited'}`,
-    },
-    {
-      header: 'Expiry Date',
-      render: (row) => new Date(row.expiryDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
-    },
-    {
-      header: 'Status',
-      render: (row) => <AdminStatusBadge status={row.isActive} />,
-    },
-    {
-      header: 'Actions',
-      render: (row) => (
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button onClick={() => handleOpenEdit(row)} style={{ padding: '0.35rem', borderRadius: '6px', border: '1px solid #1b4332', color: '#1b4332', background: 'none', cursor: 'pointer' }}>
-            <Edit size={16} />
-          </button>
-          <button onClick={() => handleDelete(row._id)} style={{ padding: '0.35rem', borderRadius: '6px', border: '1px solid #e63946', color: '#e63946', background: 'none', cursor: 'pointer' }}>
-            <Trash2 size={16} />
-          </button>
-        </div>
-      ),
-    },
-  ];
 
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.8rem', color: '#1b4332', margin: 0 }}>Coupon Management</h1>
-          <p style={{ color: '#5c6e63', margin: '0.25rem 0 0', fontSize: '0.9rem' }}>Create & manage promotional discount codes</p>
-        </div>
-        <button onClick={handleOpenCreate} style={{ backgroundColor: '#1b4332', color: '#fff', padding: '0.65rem 1.25rem', borderRadius: '10px', border: 'none', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Plus size={18} /> Create Coupon
+    <form onSubmit={submit} className="stack" noValidate>
+      <div className="form-grid">
+        <Field label="Code" required hint="Letters, numbers, - and _">
+          <input className="input" value={f.code} onChange={(e) => setF((p) => ({ ...p, code: e.target.value.toUpperCase() }))} placeholder="e.g. BIRTHDAY10" autoFocus />
+        </Field>
+        <Field label="Type">
+          <select className="select" value={f.discountType} onChange={set('discountType')}>
+            <option value="percentage">Percentage off</option>
+            <option value="fixed">Fixed amount off (₹)</option>
+          </select>
+        </Field>
+        <Field label={pct ? 'Discount (%)' : 'Discount (₹)'} required>
+          <input className="input" type="number" min="1" max={pct ? 100 : undefined} value={f.discountAmount} onChange={set('discountAmount')} />
+        </Field>
+        {pct && (
+          <Field label="Maximum discount (₹)" hint="Leave empty for no cap">
+            <input className="input" type="number" min="0" value={f.maxDiscountAmount} onChange={set('maxDiscountAmount')} />
+          </Field>
+        )}
+        <Field label="Minimum order (₹)" hint="Leave empty for none">
+          <input className="input" type="number" min="0" value={f.minPurchaseAmount} onChange={set('minPurchaseAmount')} />
+        </Field>
+        <Field label="Expires on" required>
+          <input className="input" type="date" value={f.expiryDate} onChange={set('expiryDate')} />
+        </Field>
+        <Field label="Total uses allowed" hint="0 = unlimited">
+          <input className="input" type="number" min="0" step="1" value={f.usageLimit} onChange={set('usageLimit')} />
+        </Field>
+        <Field label="Uses per customer" hint="Empty or 0 = unlimited">
+          <input className="input" type="number" min="0" step="1" value={f.userUsageLimit} onChange={set('userUsageLimit')} />
+        </Field>
+      </div>
+      <label className="switch">
+        <input type="checkbox" role="switch" checked={f.isActive} onChange={set('isActive')} /> Active
+      </label>
+      {error && (
+        <p className="alert alert-danger" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy && <span className="spinner" aria-hidden="true" />} Save coupon
         </button>
       </div>
+    </form>
+  );
+};
 
-      <AdminTable columns={columns} data={coupons} loading={loading} emptyMessage="No promotional coupons created yet." />
+const couponState = (c) => {
+  if (!c.isActive) return ['Inactive', ''];
+  if (new Date(c.expiryDate) < new Date()) return ['Expired', 'badge-danger'];
+  if (c.usageLimit > 0 && c.usedCount >= c.usageLimit) return ['Used up', 'badge-warning'];
+  return ['Active', 'badge-success'];
+};
 
-      {/* Modal */}
-      {showModal && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)' }}>
-          <div style={{ backgroundColor: '#fff', borderRadius: '16px', padding: '1.75rem', width: '90%', maxWidth: '480px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ margin: 0, color: '#1b4332' }}>{editingCoupon ? 'Edit Coupon' : 'Create New Coupon'}</h3>
-              <button onClick={() => setShowModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={20} /></button>
-            </div>
+const AdminCoupons = () => {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [toast, toastNode] = useToast();
 
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const res = await adminService.getAdminCoupons();
+      setRows(res.data || []);
+    } catch (err) {
+      setError(errorMessage(err, 'Could not load coupons.'));
+      setRows([]);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const save = async (data) => {
+    try {
+      if (editing === 'new') await adminService.createAdminCoupon(data);
+      else await adminService.updateAdminCoupon(editing._id, data);
+      toast(editing === 'new' ? 'Coupon created' : 'Coupon saved');
+      setEditing(null);
+      await load();
+    } catch (err) {
+      throw new Error(errorMessage(err));
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await adminService.deleteAdminCoupon(deleting._id);
+      toast('Coupon deleted');
+      setDeleting(null);
+      await load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Coupons"
+        description="Discount codes customers can use at checkout."
+        actions={
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditing('new')}>
+            <Plus size={16} /> New coupon
+          </button>
+        }
+      />
+      <DataTable
+        caption="Coupons"
+        loading={rows === null}
+        error={error}
+        onRetry={load}
+        rows={rows || []}
+        empty={{ title: 'No coupons yet' }}
+        columns={[
+          {
+            key: 'code',
+            header: 'Code',
+            render: (c) => (
               <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Coupon Code *</label>
-                <input type="text" required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="e.g. HERBAL10" style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Discount Type</label>
-                  <select value={form.discountType} onChange={(e) => setForm({ ...form, discountType: e.target.value })} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce', backgroundColor: '#fff' }}>
-                    <option value="percentage">Percentage (%)</option>
-                    <option value="fixed">Fixed Amount (₹)</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Discount Value *</label>
-                  <input type="number" required min="1" value={form.discountAmount} onChange={(e) => setForm({ ...form, discountAmount: Number(e.target.value) })} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
+                <button type="button" className="cell-title" style={{ fontFamily: 'ui-monospace, monospace', letterSpacing: '0.05em' }} onClick={() => setEditing(c)}>
+                  {c.code}
+                </button>
+                <div className="cell-sub">
+                  {c.discountType === 'percentage'
+                    ? `${c.discountAmount}% off${c.maxDiscountAmount ? `, up to ${formatINR(c.maxDiscountAmount)}` : ''}`
+                    : `${formatINR(c.discountAmount)} off`}
+                  {c.minPurchaseAmount ? ` · min ${formatINR(c.minPurchaseAmount)}` : ''}
                 </div>
               </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Min Order Value (₹)</label>
-                  <input type="number" min="0" value={form.minPurchaseAmount} onChange={(e) => setForm({ ...form, minPurchaseAmount: Number(e.target.value) })} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Expiry Date *</label>
-                  <input type="date" required value={form.expiryDate} onChange={(e) => setForm({ ...form, expiryDate: e.target.value })} style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce' }} />
-                </div>
+            ),
+          },
+          { key: 'used', header: 'Used', align: 'right', render: (c) => `${c.usedCount || 0} / ${c.usageLimit > 0 ? c.usageLimit : '∞'}` },
+          { key: 'perUser', header: 'Per customer', align: 'right', hideOnMobile: true, render: (c) => (c.userUsageLimit > 0 ? c.userUsageLimit : '∞') },
+          { key: 'expiry', header: 'Expires', render: (c) => formatDate(c.expiryDate) },
+          {
+            key: 'status',
+            header: 'Status',
+            render: (c) => {
+              const [label, tone] = couponState(c);
+              return <span className={`badge ${tone}`}>{label}</span>;
+            },
+          },
+          {
+            key: 'actions',
+            header: 'Actions',
+            align: 'right',
+            render: (c) => (
+              <div className="cell-actions">
+                <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={() => setEditing(c)} aria-label={`Edit ${c.code}`}>
+                  <Pencil size={16} />
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={() => setDeleting(c)} aria-label={`Delete ${c.code}`} style={{ color: 'var(--color-danger)' }}>
+                  <Trash2 size={16} />
+                </button>
               </div>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, color: '#1b4332', cursor: 'pointer' }}>
-                <input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} style={{ accentColor: '#1b4332' }} />
-                Active Coupon
-              </label>
-
-              <button type="submit" style={{ backgroundColor: '#1b4332', color: '#fff', padding: '0.75rem', borderRadius: '8px', border: 'none', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <Save size={18} /> Save Coupon
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-    </div>
+            ),
+          },
+        ]}
+      />
+      <Modal open={Boolean(editing)} onClose={() => setEditing(null)} title={editing === 'new' ? 'New coupon' : `Edit ${editing?.code || ''}`} size="lg">
+        {editing && <CouponForm initial={editing === 'new' ? null : editing} onSubmit={save} onCancel={() => setEditing(null)} />}
+      </Modal>
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title={`Delete ${deleting?.code || 'coupon'}?`}
+        message="Customers will no longer be able to use this code. To pause it instead, edit it and turn off Active."
+        confirmLabel="Delete"
+        tone="danger"
+        busy={busy}
+        onConfirm={remove}
+        onCancel={() => setDeleting(null)}
+      />
+      {toastNode}
+    </>
   );
 };
 

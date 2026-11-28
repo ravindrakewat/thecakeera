@@ -39,18 +39,28 @@ Backend tests: `cd server && npm test` (Node's built-in runner + in-memory Mongo
 - [x] Legacy `generateToken.js` removed; legacy test scripts can't connect to a real DB (`testDbGuard.js`)
 - [x] All 10 legacy test scripts pass (updated where they asserted old insecure behaviour)
 
-## Phase 3: Customer UI/UX
-- [ ] Design system (tokens, components) based on the logo: emerald, gold, cream
-- [ ] Header, footer, mobile menu
-- [ ] Home
-- [ ] Product card, listing, category, search, filters, sort, pagination
-- [ ] Product details split into components
-- [ ] Cart, checkout, payment success/failure with retry
-- [ ] Orders, order detail/tracking, profile and addresses, wishlist, notifications
-- [ ] Login, register, forgot/reset password
+## Phase 3: Customer UI/UX (done)
+- [x] Design system (tokens, components) from the logo palette: emerald, gold, cream
+- [x] Header, mobile drawer, announcement bar, footer (settings-driven delivery threshold)
+- [x] Home, shop, category, search (shared URL-driven CatalogView, filters, sort, pagination)
+- [x] Product page split into components (gallery, buy box, info, reviews), sticky mobile bar
+- [x] Cart, checkout (idempotent, retry), order success, payment failed with retry
+- [x] Order history, order detail with tracking, cancel, pay now, invoice, reviews
+- [x] Profile with addresses and password change
+- [x] Login, register, forgot/reset password (SMTP optional), wishlist, notifications, 404
+- [x] Verified in Chrome at 390px and 1280px: no console errors, no horizontal overflow;
+      end-to-end COD order placed through the UI
 
-## Phase 4: Admin UI/UX
-## Phase 5: Performance
-- [x] Razorpay script loaded only at checkout (was render-blocking on every page)
-- [x] Catalog responses no longer embed base64 images; card listings send ≤ 2 images
-## Phase 6–9: Testing, responsiveness, quality, verification
+## Phase 4: Admin UI/UX (done)
+- [x] New shell: grouped, collapsible sidebar (drawer on mobile), top bar, skip link
+- [x] Shared admin kit: PageHeader, StatCard, DataTable (cards on mobile), URL-synced search/filters/pagination, toasts, confirm dialogs
+- [x] Dashboard with revenue chart (accessible SVG, hover tooltips, data table)
+- [x] Orders + order detail (only valid next steps offered; shipment create/dispatch/deliver; cash collected; refunds)
+- [x] Products (list + one shared create/edit form with image manager, GST/HSN), categories, inventory (inline stock edit)
+- [x] Customers + detail, coupons, reviews moderation, banners, payments (new), shipments, invoices, reports (CSV export), settings (incl. invoice address & GST state codes)
+- [x] Verified in Chrome: all 15 admin pages load without errors; product creation and full COD fulfilment flow pass through the UI
+
+## Remaining
+- [ ] Lighthouse/performance pass and image format optimisation for very large catalogues
+- [ ] Optional: Razorpay refund API from admin (refunds are currently issued in the Razorpay dashboard)
+- [ ] Frontend unit tests and ESLint/Prettier + CI workflow

@@ -1,504 +1,416 @@
-import React, { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { CheckCircle2, Package, Truck, PackageCheck, XCircle, Banknote, RotateCcw, FileDown, ExternalLink } from 'lucide-react';
 import adminService from '../../services/adminService';
-import AdminStatusBadge from '../../components/admin/AdminStatusBadge';
-import { siteConfig } from '../../config/siteConfig';
-import { 
-  ArrowLeft, 
-  Save, 
-  MapPin, 
-  CreditCard, 
-  ShieldCheck, 
-  Truck, 
-  Package, 
-  FileText, 
-  Download, 
-  ExternalLink,
-  CheckCircle,
-  Clock
-} from 'lucide-react';
+import { PageHeader, Panel, useToast } from '../../components/admin/AdminUI';
+import { ConfirmDialog, ErrorState, Field, Modal, Skeleton, StatusBadge } from '../../components/ui';
+import { formatAddress } from '../../components/account/AddressForm';
+import { errorMessage, formatDateTime, formatINR } from '../../utils/format';
+
+/** Mirrors the server's ADMIN_TRANSITIONS so only valid next steps are offered. */
+const NEXT = {
+  PAYMENT_PENDING: [],
+  PLACED: ['CONFIRMED'],
+  CONFIRMED: ['PACKED'],
+  PROCESSING: ['PACKED'],
+  PACKED: [],
+  SHIPPED: ['DELIVERED'],
+};
+const CANCELLABLE = ['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'PROCESSING', 'PACKED', 'OUT_OF_STOCK_PENDING_REFUND'];
+const ACTION_LABEL = { CONFIRMED: ['Confirm order', CheckCircle2], PACKED: ['Mark packed', Package], DELIVERED: ['Mark delivered', PackageCheck] };
+
+const ShipmentForm = ({ initial = {}, onSubmit, submitLabel, busy }) => {
+  const [form, setForm] = useState({
+    carrier: initial.carrier || '',
+    awbNumber: initial.awbNumber || '',
+    trackingUrl: initial.trackingUrl || '',
+    estimatedDeliveryAt: initial.estimatedDeliveryAt ? String(initial.estimatedDeliveryAt).slice(0, 10) : '',
+  });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit(form);
+      }}
+    >
+      <div className="form-grid">
+        <Field label="Courier" required>
+          <input className="input" value={form.carrier} onChange={set('carrier')} placeholder="e.g. Blue Dart, Delhivery, own delivery" />
+        </Field>
+        <Field label="AWB / tracking number">
+          <input className="input" value={form.awbNumber} onChange={set('awbNumber')} />
+        </Field>
+        <Field label="Tracking link" hint="Must start with https://">
+          <input className="input" type="url" value={form.trackingUrl} onChange={set('trackingUrl')} />
+        </Field>
+        <Field label="Expected delivery">
+          <input className="input" type="date" value={form.estimatedDeliveryAt} onChange={set('estimatedDeliveryAt')} />
+        </Field>
+      </div>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="submit" className="btn btn-primary" disabled={busy || !form.carrier.trim()}>
+          {busy && <span className="spinner" aria-hidden="true" />} {submitLabel}
+        </button>
+      </div>
+    </form>
+  );
+};
 
 const AdminOrderDetail = () => {
   const { orderNumber } = useParams();
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [updating, setUpdating] = useState(false);
-  const [newOrderStatus, setNewOrderStatus] = useState('');
-  const [newPaymentStatus, setNewPaymentStatus] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [confirm, setConfirm] = useState(null); // { kind, ... }
+  const [cancelReason, setCancelReason] = useState('');
+  const [shipOpen, setShipOpen] = useState(false);
+  const [toast, toastNode] = useToast();
 
-  // Shipment Form state
-  const [carrier, setCarrier] = useState('Blue Dart');
-  const [awbNumber, setAwbNumber] = useState('');
-  const [trackingUrl, setTrackingUrl] = useState('');
-  const [estimatedDeliveryAt, setEstimatedDeliveryAt] = useState('');
-  const [shipmentProcessing, setShipmentProcessing] = useState(false);
-  const [downloadingInvoice, setDownloadingInvoice] = useState(false);
-
-  const fetchDetail = async () => {
+  const load = useCallback(async () => {
+    setError('');
     try {
-      setLoading(true);
-      setErrorMsg('');
       const res = await adminService.getAdminOrderDetail(orderNumber);
       setData(res.data);
-      if (res.data?.order) {
-        setNewOrderStatus(res.data.order.orderStatus);
-        setNewPaymentStatus(res.data.order.paymentStatus);
-      }
-      if (res.data?.shipment) {
-        setCarrier(res.data.shipment.carrier || 'Blue Dart');
-        setAwbNumber(res.data.shipment.awbNumber || '');
-        setTrackingUrl(res.data.shipment.trackingUrl || '');
-        if (res.data.shipment.estimatedDeliveryAt) {
-          setEstimatedDeliveryAt(new Date(res.data.shipment.estimatedDeliveryAt).toISOString().split('T')[0]);
-        }
-      }
     } catch (err) {
-      console.error('Failed to fetch order detail', err);
-      setErrorMsg(err.response?.data?.message || 'Failed to fetch order specification');
-    } finally {
-      setLoading(false);
+      setError(errorMessage(err, 'Could not load this order.'));
     }
-  };
-
-  useEffect(() => {
-    fetchDetail();
   }, [orderNumber]);
 
-  const handleUpdateStatus = async (e) => {
-    e.preventDefault();
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const run = async (key, fn, success) => {
+    setBusy(key);
     try {
-      setUpdating(true);
-      setSuccessMsg('');
-      setErrorMsg('');
-      await adminService.updateAdminOrderStatus(orderNumber, {
-        orderStatus: newOrderStatus,
-        paymentStatus: newPaymentStatus,
-      });
-      setSuccessMsg('Order status updated successfully!');
-      fetchDetail();
+      await fn();
+      toast(success);
+      setConfirm(null);
+      setShipOpen(false);
+      await load();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to update order status');
+      toast(errorMessage(err), 'error');
     } finally {
-      setUpdating(false);
+      setBusy('');
     }
   };
 
-  const handleCreateShipment = async (e) => {
-    e.preventDefault();
-    try {
-      setShipmentProcessing(true);
-      setSuccessMsg('');
-      setErrorMsg('');
-      await adminService.createAdminShipment(orderNumber, {
-        carrier,
-        awbNumber,
-        trackingUrl,
-        estimatedDeliveryAt,
-      });
-      setSuccessMsg('Shipment record created and order moved to PACKED!');
-      fetchDetail();
-    } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to create shipment');
-    } finally {
-      setShipmentProcessing(false);
-    }
-  };
-
-  const handleDispatchShipment = async () => {
-    if (!data?.shipment?._id) return;
-    try {
-      setShipmentProcessing(true);
-      setSuccessMsg('');
-      setErrorMsg('');
-      await adminService.dispatchAdminShipment(data.shipment._id, {
-        carrier,
-        awbNumber,
-        trackingUrl,
-        estimatedDeliveryAt,
-      });
-      setSuccessMsg('Shipment dispatched and marked SHIPPED!');
-      fetchDetail();
-    } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to dispatch shipment');
-    } finally {
-      setShipmentProcessing(false);
-    }
-  };
-
-  const handleDeliverShipment = async () => {
-    if (!data?.shipment?._id) return;
-    if (!window.confirm('Are you sure you want to confirm package delivery?')) return;
-    try {
-      setShipmentProcessing(true);
-      setSuccessMsg('');
-      setErrorMsg('');
-      await adminService.deliverAdminShipment(data.shipment._id);
-      setSuccessMsg('Shipment and Order marked DELIVERED successfully!');
-      fetchDetail();
-    } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to mark delivery');
-    } finally {
-      setShipmentProcessing(false);
-    }
-  };
-
-  const handleDownloadInvoice = async () => {
-    try {
-      setDownloadingInvoice(true);
-      const blob = await adminService.downloadAdminOrderInvoice(orderNumber);
-      const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Tax-Invoice-${orderNumber}.pdf`);
-      document.body.appendChild(link);
-      link.click();
-      link.parentNode.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (err) {
-      console.error('Invoice download failed', err);
-      alert('Invoice download failed. Please try again.');
-    } finally {
-      setDownloadingInvoice(false);
-    }
-  };
-
-  if (loading) {
-    return <div style={{ padding: '2rem', color: '#5c6e63' }}>Loading order specification...</div>;
+  if (error) return <ErrorState message={error} onRetry={load} />;
+  if (!data) {
+    return (
+      <div className="stack">
+        <Skeleton width={320} height={36} />
+        <Skeleton height={140} radius="var(--radius-md)" />
+        <Skeleton height={260} radius="var(--radius-md)" />
+      </div>
+    );
   }
 
-  const { order, payment, shipment } = data || {};
-  if (!order) {
-    return <div style={{ padding: '2rem', color: '#5c6e63' }}>Order not found.</div>;
-  }
+  const { order, payment, shipment } = data;
+  const isOnline = order.paymentMethod === 'ONLINE';
+  const fulfillable = !isOnline || order.paymentStatus === 'PAID';
+  const nextSteps = fulfillable ? NEXT[order.orderStatus] || [] : [];
+  const setStatus = (orderStatus, extra = {}) => adminService.updateAdminOrderStatus(order.orderNumber, { orderStatus, ...extra });
+  const setPayment = (paymentStatus) => adminService.updateAdminOrderStatus(order.orderNumber, { paymentStatus });
+  const canShip = fulfillable && ['PLACED', 'CONFIRMED', 'PROCESSING', 'PACKED'].includes(order.orderStatus);
+
+  const downloadInvoice = () =>
+    run(
+      'invoice',
+      async () => {
+        const blob = await adminService.downloadAdminOrderInvoice(order.orderNumber);
+        const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+        window.open(url, '_blank', 'noopener');
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      },
+      'Invoice opened'
+    );
 
   return (
-    <div style={{ maxWidth: '980px', paddingBottom: '3rem' }}>
-      <div style={{ marginBottom: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <Link to="/admin/orders" style={{ color: '#5c6e63', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.3rem', fontWeight: 600 }}>
-            <ArrowLeft size={18} /> Back to Orders
-          </Link>
-          <h1 style={{ fontSize: '1.8rem', color: '#1b4332', margin: 0 }}>
-            Order Specification #{order.orderNumber}
-          </h1>
-        </div>
-
-        <button
-          onClick={handleDownloadInvoice}
-          disabled={downloadingInvoice}
-          style={{
-            backgroundColor: '#2d6a4f',
-            color: '#fff',
-            border: 'none',
-            padding: '0.55rem 1rem',
-            borderRadius: '8px',
-            fontSize: '0.85rem',
-            fontWeight: 700,
-            cursor: downloadingInvoice ? 'wait' : 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.4rem',
-          }}
-        >
-          <Download size={16} /> {downloadingInvoice ? 'Generating PDF...' : 'Download GST Invoice (PDF)'}
-        </button>
-      </div>
-
-      {successMsg && (
-        <div style={{ backgroundColor: '#d8f3dc', color: '#1b4332', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.5rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <ShieldCheck size={18} /> <span>{successMsg}</span>
-        </div>
-      )}
-
-      {errorMsg && (
-        <div style={{ backgroundColor: '#ffebee', color: '#c62828', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.5rem', fontWeight: 600 }}>
-          <span>{errorMsg}</span>
-        </div>
-      )}
-
-      {/* Grid Layout */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: '1.5rem' }}>
-        {/* Left Column: Items, Customer Details & Fulfillment Controls */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          {/* Purchased Items Snapshot */}
-          <div style={{ backgroundColor: '#fff', borderRadius: '16px', padding: '1.5rem', border: '1px solid #e2e8e4' }}>
-            <h3 style={{ margin: '0 0 1rem', color: '#1b4332', fontSize: '1.1rem' }}>Purchased Items Snapshot</h3>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.25rem' }}>
-              {order.items &&
-                order.items.map((item, idx) => (
-                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #f0f4f2', paddingBottom: '0.75rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                      {item.thumbnail && (
-                        <img src={item.thumbnail} alt={item.name} style={{ width: '42px', height: '42px', borderRadius: '8px', objectFit: 'cover', border: '1px solid #e2e8e4' }} />
-                      )}
-                      <div>
-                        <strong style={{ color: '#1b4332', fontSize: '0.9rem', display: 'block' }}>{item.name}</strong>
-                        <span style={{ fontSize: '0.75rem', color: '#8e9e94' }}>
-                          Price: {siteConfig.currency}{item.sellingPrice} × {item.quantity} units {item.sku ? `(SKU: ${item.sku})` : ''}
-                        </span>
-                      </div>
-                    </div>
-                    <strong style={{ color: '#1b4332', fontSize: '0.95rem' }}>
-                      {siteConfig.currency}{(item.subtotal || 0).toLocaleString('en-IN')}
-                    </strong>
-                  </div>
-                ))}
-            </div>
-
-            {/* Financial Breakdown */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', fontSize: '0.9rem', color: '#5c6e63', borderTop: '2px solid #e2e8e4', paddingTop: '1rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Subtotal:</span>
-                <span>{siteConfig.currency}{(order.subtotal || 0).toLocaleString('en-IN')}</span>
-              </div>
-              {order.discount > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#52b788' }}>
-                  <span>Discount:</span>
-                  <span>-{siteConfig.currency}{order.discount.toLocaleString('en-IN')}</span>
-                </div>
-              )}
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Shipping Charge:</span>
-                <span>{siteConfig.currency}{order.shippingCharge || 0}</span>
-              </div>
-              {order.tax > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span>GST Tax:</span>
-                  <span>{siteConfig.currency}{order.tax}</span>
-                </div>
-              )}
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.2rem', fontWeight: 800, color: '#1b4332', marginTop: '0.5rem', borderTop: '1px solid #e2e8e4', paddingTop: '0.5rem' }}>
-                <span>Grand Total:</span>
-                <span>{siteConfig.currency}{(order.grandTotal || 0).toLocaleString('en-IN')}</span>
-              </div>
-            </div>
+    <>
+      <PageHeader
+        back={{ to: '/admin/orders', label: 'Orders' }}
+        title={`Order #${order.orderNumber}`}
+        description={`Placed ${formatDateTime(order.createdAt)}${order.user ? ` by ${order.user.firstName} ${order.user.lastName}` : ''}`}
+        actions={
+          <div className="row" style={{ gap: 6 }}>
+            <StatusBadge status={order.orderStatus} />
+            <StatusBadge status={order.paymentStatus} kind="payment" />
           </div>
+        }
+      />
 
-          {/* Shipment & Fulfillment Management Card */}
-          <div style={{ backgroundColor: '#fff', borderRadius: '16px', padding: '1.5rem', border: '1px solid #e2e8e4' }}>
-            <h3 style={{ margin: '0 0 1rem', color: '#1b4332', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Truck size={20} color="#52b788" /> Shipment & Courier Dispatch
-            </h3>
+      {isOnline && order.orderStatus === 'PAYMENT_PENDING' && (
+        <p className="alert alert-warning" style={{ marginBottom: 'var(--space-5)' }}>
+          The customer hasn’t paid yet. This order can’t be fulfilled until Razorpay confirms payment; unpaid orders are cancelled automatically.
+        </p>
+      )}
+      {order.paymentStatus === 'REFUND_PENDING' && (
+        <p className="alert alert-danger" style={{ marginBottom: 'var(--space-5)' }}>
+          A refund of {formatINR(payment?.refundAmount || order.grandTotal)} is owed to the customer. Issue it in the Razorpay dashboard
+          {payment?.providerPaymentId ? ` (payment ${payment.providerPaymentId})` : ''}, then mark it refunded here.
+        </p>
+      )}
 
-            {shipment ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '1rem', backgroundColor: '#f8faf9', padding: '1rem', borderRadius: '10px' }}>
-                  <div>
-                    <span style={{ fontSize: '0.75rem', color: '#8e9e94', display: 'block' }}>Shipment No.</span>
-                    <strong style={{ color: '#1b4332', fontSize: '0.85rem' }}>{shipment.shipmentNumber}</strong>
+      <div className="admin-grid-2">
+        <div>
+          <Panel title="Actions">
+            <div className="row" style={{ flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+              {nextSteps.map((s) => {
+                const [label, Icon] = ACTION_LABEL[s];
+                return (
+                  <button key={s} type="button" className="btn btn-primary" disabled={Boolean(busy)} onClick={() => run(s, () => (s === 'DELIVERED' && shipment ? adminService.deliverAdminShipment(shipment._id, {}) : setStatus(s)), `Order ${label.toLowerCase().replace('mark ', 'marked ')}`)}>
+                    {busy === s ? <span className="spinner" aria-hidden="true" /> : <Icon size={16} />} {label}
+                  </button>
+                );
+              })}
+              {canShip && !shipment && (
+                <button type="button" className="btn btn-primary" onClick={() => setShipOpen(true)} disabled={Boolean(busy)}>
+                  <Truck size={16} /> Create shipment
+                </button>
+              )}
+              {shipment && ['PENDING', 'PACKED'].includes(shipment.shipmentStatus) && order.orderStatus !== 'CANCELLED' && (
+                <button type="button" className="btn btn-primary" onClick={() => run('dispatch', () => adminService.dispatchAdminShipment(shipment._id, {}), 'Shipment dispatched')} disabled={Boolean(busy)}>
+                  {busy === 'dispatch' ? <span className="spinner" aria-hidden="true" /> : <Truck size={16} />} Mark dispatched
+                </button>
+              )}
+              {!isOnline && order.paymentStatus === 'PENDING' && order.orderStatus !== 'CANCELLED' && (
+                <button type="button" className="btn" onClick={() => setConfirm({ kind: 'cash' })} disabled={Boolean(busy)}>
+                  <Banknote size={16} /> Cash collected
+                </button>
+              )}
+              {order.paymentStatus === 'REFUND_PENDING' && (
+                <button type="button" className="btn" onClick={() => setConfirm({ kind: 'refunded' })} disabled={Boolean(busy)}>
+                  <RotateCcw size={16} /> Mark refunded
+                </button>
+              )}
+              {['PLACED', 'CONFIRMED', 'PROCESSING', 'PACKED', 'SHIPPED', 'DELIVERED'].includes(order.orderStatus) && (
+                <button type="button" className="btn" onClick={downloadInvoice} disabled={Boolean(busy)}>
+                  {busy === 'invoice' ? <span className="spinner" aria-hidden="true" /> : <FileDown size={16} />} Invoice
+                </button>
+              )}
+              {CANCELLABLE.includes(order.orderStatus) && (
+                <button type="button" className="btn btn-danger-outline" onClick={() => setConfirm({ kind: 'cancel' })} disabled={Boolean(busy)}>
+                  <XCircle size={16} /> Cancel order
+                </button>
+              )}
+              {!nextSteps.length && !canShip && !CANCELLABLE.includes(order.orderStatus) && order.paymentStatus !== 'REFUND_PENDING' && (
+                <p className="muted text-sm">No further actions for this order.</p>
+              )}
+            </div>
+            {order.cancelReason && (
+              <p className="text-sm muted" style={{ marginTop: 'var(--space-3)' }}>
+                {order.orderStatus === 'CANCELLED' ? `Cancelled by ${(order.cancelledBy || 'unknown').toLowerCase()}` : 'Note'}: {order.cancelReason}
+              </p>
+            )}
+          </Panel>
+
+          <Panel title="Items" padded={false}>
+            <ul className="order-items">
+              {order.items.map((i) => (
+                <li key={i.product}>
+                  <img src={i.thumbnail || '/logo.png'} alt="" width="64" height="64" loading="lazy" />
+                  <div style={{ minWidth: 0 }}>
+                    <p className="order-item-name">{i.name}</p>
+                    <p className="text-sm muted">
+                      {i.sku && `${i.sku} · `}
+                      {formatINR(i.sellingPrice)} × {i.quantity}
+                    </p>
                   </div>
-                  <div>
-                    <span style={{ fontSize: '0.75rem', color: '#8e9e94', display: 'block' }}>Carrier</span>
-                    <strong style={{ color: '#1b4332', fontSize: '0.85rem' }}>{shipment.carrier || 'Manual Courier'}</strong>
-                  </div>
-                  <div>
-                    <span style={{ fontSize: '0.75rem', color: '#8e9e94', display: 'block' }}>AWB Number</span>
-                    <strong style={{ color: '#1b4332', fontSize: '0.85rem' }}>{shipment.awbNumber || 'Pending'}</strong>
-                  </div>
-                  <div>
-                    <span style={{ fontSize: '0.75rem', color: '#8e9e94', display: 'block' }}>Shipment Status</span>
-                    <AdminStatusBadge status={shipment.shipmentStatus} />
-                  </div>
+                  <strong className="nowrap">{formatINR(i.subtotal)}</strong>
+                </li>
+              ))}
+            </ul>
+            <div className="card-body" style={{ borderTop: '1px solid var(--color-border)' }}>
+              <dl className="summary-rows">
+                <div>
+                  <dt>Subtotal</dt>
+                  <dd>{formatINR(order.subtotal)}</dd>
                 </div>
-
-                {/* Dispatch Controls */}
-                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                  {shipment.shipmentStatus !== 'SHIPPED' && shipment.shipmentStatus !== 'DELIVERED' && (
-                    <button
-                      onClick={handleDispatchShipment}
-                      disabled={shipmentProcessing}
-                      style={{ backgroundColor: '#1b4332', color: '#fff', padding: '0.6rem 1rem', borderRadius: '8px', border: 'none', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem' }}
-                    >
-                      <Truck size={16} /> Mark Dispatched (SHIPPED)
-                    </button>
-                  )}
-
-                  {shipment.shipmentStatus !== 'DELIVERED' && (
-                    <button
-                      onClick={handleDeliverShipment}
-                      disabled={shipmentProcessing}
-                      style={{ backgroundColor: '#2d6a4f', color: '#fff', padding: '0.6rem 1rem', borderRadius: '8px', border: 'none', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem' }}
-                    >
-                      <CheckCircle size={16} /> Mark DELIVERED
-                    </button>
-                  )}
-                </div>
-
-                {/* Tracking Events Timeline */}
-                {shipment.trackingEvents && shipment.trackingEvents.length > 0 && (
-                  <div style={{ borderTop: '1px solid #f0f4f2', paddingTop: '1rem' }}>
-                    <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#1b4332', display: 'block', marginBottom: '0.5rem' }}>Fulfillment Log</span>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                      {shipment.trackingEvents.map((evt, idx) => (
-                        <div key={idx} style={{ fontSize: '0.8rem', color: '#5c6e63', padding: '0.4rem 0.6rem', backgroundColor: '#f8faf9', borderRadius: '6px' }}>
-                          <strong style={{ color: '#1b4332' }}>{evt.status}</strong> — {evt.description} ({new Date(evt.timestamp).toLocaleString('en-IN')})
-                        </div>
-                      ))}
-                    </div>
+                {order.discount > 0 && (
+                  <div className="summary-discount">
+                    <dt>Discount{order.couponCode ? ` (${order.couponCode})` : ''}</dt>
+                    <dd>−{formatINR(order.discount)}</dd>
                   </div>
                 )}
-              </div>
-            ) : (
-              <form onSubmit={handleCreateShipment} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                <p style={{ margin: 0, fontSize: '0.85rem', color: '#5c6e63' }}>
-                  No shipment registered yet. Assign a carrier and AWB to move this order into packed/fulfillment state.
-                </p>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.25rem' }}>Carrier Name</label>
-                    <input
-                      type="text"
-                      value={carrier}
-                      onChange={(e) => setCarrier(e.target.value)}
-                      placeholder="e.g. Blue Dart, Delhivery, DTDC"
-                      style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', border: '1px solid #c8d6ce', fontSize: '0.85rem' }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.25rem' }}>AWB / Tracking Number</label>
-                    <input
-                      type="text"
-                      value={awbNumber}
-                      onChange={(e) => setAwbNumber(e.target.value)}
-                      placeholder="e.g. BD123456789IN"
-                      style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', border: '1px solid #c8d6ce', fontSize: '0.85rem' }}
-                    />
-                  </div>
+                <div>
+                  <dt>Delivery</dt>
+                  <dd>{order.shippingCharge ? formatINR(order.shippingCharge) : 'Free'}</dd>
                 </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                {order.tax > 0 && (
                   <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.25rem' }}>Tracking URL</label>
-                    <input
-                      type="url"
-                      value={trackingUrl}
-                      onChange={(e) => setTrackingUrl(e.target.value)}
-                      placeholder="https://track.carrier.com/..."
-                      style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', border: '1px solid #c8d6ce', fontSize: '0.85rem' }}
-                    />
+                    <dt>Tax</dt>
+                    <dd>{formatINR(order.tax)}</dd>
                   </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.25rem' }}>Estimated Delivery Date</label>
-                    <input
-                      type="date"
-                      value={estimatedDeliveryAt}
-                      onChange={(e) => setEstimatedDeliveryAt(e.target.value)}
-                      style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', border: '1px solid #c8d6ce', fontSize: '0.85rem' }}
-                    />
-                  </div>
+                )}
+                <div className="summary-total">
+                  <dt>Total</dt>
+                  <dd>{formatINR(order.grandTotal)}</dd>
                 </div>
+              </dl>
+            </div>
+          </Panel>
 
-                <button
-                  type="submit"
-                  disabled={shipmentProcessing}
-                  style={{ backgroundColor: '#1b4332', color: '#fff', padding: '0.65rem 1rem', borderRadius: '8px', border: 'none', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', fontSize: '0.85rem', width: 'fit-content' }}
-                >
-                  <Package size={16} /> {shipmentProcessing ? 'Creating...' : 'Create Shipment & Mark PACKED'}
-                </button>
-              </form>
-            )}
-          </div>
-
-          {/* Customer & Address Information */}
-          <div style={{ backgroundColor: '#fff', borderRadius: '16px', padding: '1.5rem', border: '1px solid #e2e8e4' }}>
-            <h3 style={{ margin: '0 0 1rem', color: '#1b4332', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <MapPin size={18} color="#52b788" /> Shipping Address & Customer
-            </h3>
-
-            <p style={{ margin: '0 0 0.5rem', color: '#2d3748', fontSize: '0.9rem', lineHeight: 1.5 }}>
-              <strong>Recipient:</strong> {order.shippingAddress?.fullName}<br />
-              <strong>Phone:</strong> {order.shippingAddress?.phone}<br />
-              <strong>Address:</strong> {order.shippingAddress?.addressLine1}{order.shippingAddress?.addressLine2 ? ', ' + order.shippingAddress.addressLine2 : ''}<br />
-              <strong>City/State:</strong> {order.shippingAddress?.city}, {order.shippingAddress?.state} - {order.shippingAddress?.pincode}
-            </p>
-          </div>
+          {shipment && (
+            <Panel
+              title="Shipment"
+              actions={
+                shipment.trackingUrl && (
+                  <a href={shipment.trackingUrl} target="_blank" rel="noopener noreferrer" className="btn btn-sm">
+                    Tracking <ExternalLink size={14} />
+                  </a>
+                )
+              }
+            >
+              <dl className="kv">
+                <dt>Shipment</dt>
+                <dd>{shipment.shipmentNumber}</dd>
+                <dt>Status</dt>
+                <dd>{String(shipment.shipmentStatus).replace(/_/g, ' ').toLowerCase()}</dd>
+                <dt>Courier</dt>
+                <dd>{shipment.carrier || '—'}</dd>
+                <dt>AWB</dt>
+                <dd>{shipment.awbNumber || '—'}</dd>
+                {shipment.estimatedDeliveryAt && (
+                  <>
+                    <dt>Expected</dt>
+                    <dd>{formatDateTime(shipment.estimatedDeliveryAt)}</dd>
+                  </>
+                )}
+              </dl>
+              {shipment.trackingEvents?.length > 0 && (
+                <ul className="tracking-events" style={{ marginTop: 'var(--space-4)' }}>
+                  {[...shipment.trackingEvents].reverse().map((e, i) => (
+                    <li key={i}>
+                      <strong>{e.description || e.status}</strong>
+                      <span className="text-xs muted">
+                        {formatDateTime(e.timestamp)}
+                        {e.location ? ` · ${e.location}` : ''}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+          )}
         </div>
 
-        {/* Right Column: Status Controls & Payment Metadata */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          {/* Status Update Form */}
-          <div style={{ backgroundColor: '#fff', borderRadius: '16px', padding: '1.5rem', border: '1px solid #e2e8e4' }}>
-            <h3 style={{ margin: '0 0 1rem', color: '#1b4332', fontSize: '1.1rem' }}>Fulfillment Status Control</h3>
-
-            <form onSubmit={handleUpdateStatus} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Order Status</label>
-                <select
-                  value={newOrderStatus}
-                  onChange={(e) => setNewOrderStatus(e.target.value)}
-                  style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce', backgroundColor: '#fff', fontSize: '0.9rem' }}
-                >
-                  <option value="PAYMENT_PENDING">PAYMENT_PENDING</option>
-                  <option value="PLACED">PLACED</option>
-                  <option value="CONFIRMED">CONFIRMED</option>
-                  <option value="PROCESSING">PROCESSING</option>
-                  <option value="PACKED">PACKED</option>
-                  <option value="SHIPPED">SHIPPED</option>
-                  <option value="DELIVERED">DELIVERED</option>
-                  <option value="CANCELLED">CANCELLED</option>
-                </select>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1b4332', marginBottom: '0.3rem' }}>Payment Status</label>
-                <select
-                  value={newPaymentStatus}
-                  onChange={(e) => setNewPaymentStatus(e.target.value)}
-                  style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #c8d6ce', backgroundColor: '#fff', fontSize: '0.9rem' }}
-                >
-                  <option value="PENDING">PENDING</option>
-                  <option value="PAID">PAID</option>
-                  <option value="FAILED">FAILED</option>
-                  <option value="REFUNDED">REFUNDED</option>
-                </select>
-              </div>
-
-              <button
-                type="submit"
-                disabled={updating}
-                style={{ backgroundColor: '#1b4332', color: '#fff', padding: '0.75rem', borderRadius: '8px', border: 'none', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', marginTop: '0.5rem' }}
-              >
-                <Save size={18} /> {updating ? 'Updating...' : 'Save Order Status'}
-              </button>
-            </form>
-          </div>
-
-          {/* Payment & Transaction Info */}
-          <div style={{ backgroundColor: '#fff', borderRadius: '16px', padding: '1.5rem', border: '1px solid #e2e8e4' }}>
-            <h3 style={{ margin: '0 0 1rem', color: '#1b4332', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <CreditCard size={18} color="#52b788" /> Payment Information
-            </h3>
-
-            <div style={{ fontSize: '0.85rem', color: '#5c6e63', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              <div>
-                <span>Payment Method: </span>
-                <strong style={{ color: '#1b4332' }}>{order.paymentMethod}</strong>
-              </div>
-              <div>
-                <span>Payment Status: </span>
-                <AdminStatusBadge status={order.paymentStatus} />
-              </div>
-              {order.razorpayOrderId && (
-                <div>
-                  <span>Provider Order ID: </span>
-                  <strong style={{ color: '#1b4332', wordBreak: 'break-all', display: 'block', fontSize: '0.8rem' }}>{order.razorpayOrderId}</strong>
-                </div>
+        <div>
+          <Panel title="Customer">
+            <dl className="kv">
+              <dt>Name</dt>
+              <dd>{order.user ? `${order.user.firstName} ${order.user.lastName}` : order.shippingAddress.fullName}</dd>
+              {order.user?.email && (
+                <>
+                  <dt>Email</dt>
+                  <dd>
+                    <a className="link" href={`mailto:${order.user.email}`}>
+                      {order.user.email}
+                    </a>
+                  </dd>
+                </>
               )}
-              {payment && (
-                <div>
-                  <span>Provider Payment ID: </span>
-                  <strong style={{ color: '#1b4332', wordBreak: 'break-all', display: 'block', fontSize: '0.8rem' }}>{payment.providerPaymentId || 'N/A'}</strong>
-                </div>
+              <dt>Phone</dt>
+              <dd>
+                <a className="link" href={`tel:${order.shippingAddress.phone}`}>
+                  {order.shippingAddress.phone}
+                </a>
+              </dd>
+            </dl>
+            {order.user?._id && (
+              <Link to={`/admin/customers/${order.user._id}`} className="link text-sm" style={{ display: 'inline-block', marginTop: 'var(--space-3)' }}>
+                View customer
+              </Link>
+            )}
+          </Panel>
+          <Panel title="Delivery address">
+            <p className="text-sm">
+              <strong>{order.shippingAddress.fullName}</strong>
+              <br />
+              {formatAddress(order.shippingAddress)}
+            </p>
+          </Panel>
+          <Panel title="Payment">
+            <dl className="kv">
+              <dt>Method</dt>
+              <dd>{isOnline ? 'Online (Razorpay)' : 'Cash on delivery'}</dd>
+              <dt>Status</dt>
+              <dd>
+                <StatusBadge status={order.paymentStatus} kind="payment" />
+              </dd>
+              {payment?.providerOrderId && isOnline && (
+                <>
+                  <dt>Razorpay order</dt>
+                  <dd className="text-xs">{payment.providerOrderId}</dd>
+                </>
               )}
-            </div>
-          </div>
+              {payment?.providerPaymentId && (
+                <>
+                  <dt>Payment ID</dt>
+                  <dd className="text-xs">{payment.providerPaymentId}</dd>
+                </>
+              )}
+              {payment?.paidAt && (
+                <>
+                  <dt>Paid</dt>
+                  <dd>{formatDateTime(payment.paidAt)}</dd>
+                </>
+              )}
+              {payment?.failureReason && (
+                <>
+                  <dt>Last failure</dt>
+                  <dd>{payment.failureReason}</dd>
+                </>
+              )}
+            </dl>
+          </Panel>
         </div>
       </div>
-    </div>
+
+      <Modal open={shipOpen} onClose={() => setShipOpen(false)} title="Create shipment" size="lg">
+        <ShipmentForm busy={busy === 'ship'} submitLabel="Create shipment" onSubmit={(f) => run('ship', () => adminService.createAdminShipment(order.orderNumber, f), 'Shipment created')} />
+      </Modal>
+
+      <ConfirmDialog
+        open={confirm?.kind === 'cancel'}
+        title={`Cancel order #${order.orderNumber}?`}
+        message={
+          order.paymentStatus === 'PAID'
+            ? 'Stock will be restored, any coupon released, and the order flagged for a refund. Issue the refund in Razorpay afterwards.'
+            : 'Stock will be restored and any coupon released. The customer is notified.'
+        }
+        confirmLabel="Cancel order"
+        tone="danger"
+        busy={busy === 'cancel'}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => run('cancel', () => setStatus('CANCELLED', { reason: cancelReason.trim() || undefined }), 'Order cancelled')}
+      >
+        <Field label="Reason for the customer" hint="Shown on their order page">
+          <textarea className="textarea" style={{ minHeight: 80 }} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} maxLength={500} />
+        </Field>
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={confirm?.kind === 'cash'}
+        title="Mark cash as collected?"
+        message={`Confirms you received ${formatINR(order.grandTotal)} in cash for this order.`}
+        confirmLabel="Cash collected"
+        busy={busy === 'cash'}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => run('cash', () => setPayment('PAID'), 'Payment marked as collected')}
+      />
+      <ConfirmDialog
+        open={confirm?.kind === 'refunded'}
+        title="Mark as refunded?"
+        message="Only do this after the refund has been issued in the Razorpay dashboard. The customer will be notified."
+        confirmLabel="Mark refunded"
+        busy={busy === 'refunded'}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => run('refunded', () => setPayment('REFUNDED'), 'Marked as refunded')}
+      />
+      {toastNode}
+    </>
   );
 };
 
